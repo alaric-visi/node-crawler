@@ -1,5 +1,12 @@
 node-crawler ChangeLog
 -------------------------
+Unreleased (security hardening)
+- **Breaking:** `rejectUnauthorized` now defaults to `true` (was `false`) and `blockPrivateIPs` now defaults to `true`. Crawling `localhost`/private addresses now requires `blockPrivateIPs: false`; self-signed certificates require `rejectUnauthorized: false`.
+- Add `blockPrivateIPs` (SSRF protection: private/loopback/link-local/metadata IPs, DNS results, redirects, HTTP/1 and HTTP/2).
+- Add `allowUnresolvableProxyTargets`; with a `proxy`, hostnames that cannot be resolved locally are now blocked by default.
+- Redact credentials in proxy debug logs; `queueSize` now returns the real queue length.
+- Add the local Workbench web app (`npm run web`) with CSRF token, Host/Origin checks, CSP and security headers, Basic Auth lockout, crawl concurrency limit and CSV formula escaping.
+
 2.0.3
 - Add support for legacy code written using crawler v1.
 

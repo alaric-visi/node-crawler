@@ -364,6 +364,42 @@ export function createWorkbenchServer(config = {}) {
         );
     }
 
+    const maxConcurrentCrawls = Math.max(1, Math.trunc(Number(
+        config.maxConcurrentCrawls !== undefined ? config.maxConcurrentCrawls : (process.env.MAX_CONCURRENT_CRAWLS || 3)
+    )) || 3);
+    const AUTH_MAX_FAILURES = 5;
+    const AUTH_LOCKOUT_MS = 60 * 1000;
+    const authFailures = new Map(); // remote address -> { count, lockedUntil }
+    let activeCrawls = 0;
+
+    function authLockRemainingMs(remote) {
+        const entry = authFailures.get(remote);
+        if (!entry || !entry.lockedUntil) return 0;
+        const remaining = entry.lockedUntil - Date.now();
+        if (remaining <= 0) {
+            authFailures.delete(remote);
+            return 0;
+        }
+        return remaining;
+    }
+
+    function recordAuthFailure(remote) {
+        const entry = authFailures.get(remote) || { count: 0, lockedUntil: 0 };
+        entry.count += 1;
+        if (entry.count >= AUTH_MAX_FAILURES) {
+            entry.lockedUntil = Date.now() + AUTH_LOCKOUT_MS;
+            entry.count = 0;
+        }
+        authFailures.set(remote, entry);
+        if (authFailures.size > 1000) {
+            // Bound memory: drop the oldest entries.
+            for (const key of authFailures.keys()) {
+                authFailures.delete(key);
+                if (authFailures.size <= 500) break;
+            }
+        }
+    }
+
     const sessionToken = config.token || crypto.randomBytes(32).toString("hex");
     const allowUnsafeOverrides = config.allowUnsafeOverrides !== undefined
         ? Boolean(config.allowUnsafeOverrides)
@@ -381,6 +417,23 @@ export function createWorkbenchServer(config = {}) {
             sendJson(res, 403, { error: "Missing or invalid X-Crawler-Token." });
             return;
         }
+
+        if (activeCrawls >= maxConcurrentCrawls) {
+            res.writeHead(429, {
+                "Content-Type": "application/json; charset=utf-8",
+                "Retry-After": "5",
+            });
+            res.end(JSON.stringify({ error: `Too many crawls running (maximum ${maxConcurrentCrawls}). Try again shortly.` }));
+            return;
+        }
+        activeCrawls += 1;
+        let slotReleased = false;
+        const releaseSlot = () => {
+            if (slotReleased) return;
+            slotReleased = true;
+            activeCrawls -= 1;
+        };
+        res.on("close", releaseSlot);
 
         let payload;
         try {
@@ -651,15 +704,31 @@ export function createWorkbenchServer(config = {}) {
             sendJson(res, 403, { error: "Cross-site requests are not allowed." });
             return;
         }
-        if (authPassword && !isBasicAuthValid(req.headers.authorization, authUser, authPassword)) {
-            const body = JSON.stringify({ error: "Authentication required." });
-            res.writeHead(401, {
-                "WWW-Authenticate": 'Basic realm="Node Crawler Workbench"',
-                "Content-Type": "application/json; charset=utf-8",
-                "Content-Length": Buffer.byteLength(body),
-            });
-            res.end(body);
-            return;
+        if (authPassword) {
+            const remote = req.socket.remoteAddress || "unknown";
+            const lockedMs = authLockRemainingMs(remote);
+            if (lockedMs > 0) {
+                const body = JSON.stringify({ error: "Too many failed authentication attempts. Try again later." });
+                res.writeHead(429, {
+                    "Retry-After": String(Math.ceil(lockedMs / 1000)),
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Content-Length": Buffer.byteLength(body),
+                });
+                res.end(body);
+                return;
+            }
+            if (!isBasicAuthValid(req.headers.authorization, authUser, authPassword)) {
+                // A request with no credentials is the browser's normal first visit, not a guess.
+                if (req.headers.authorization) recordAuthFailure(remote);
+                const body = JSON.stringify({ error: "Authentication required." });
+                res.writeHead(401, {
+                    "WWW-Authenticate": 'Basic realm="Node Crawler Workbench"',
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Content-Length": Buffer.byteLength(body),
+                });
+                res.end(body);
+                return;
+            }
         }
 
         const reqUrl = new URL(req.url || "/", `http://${req.headers.host}`);

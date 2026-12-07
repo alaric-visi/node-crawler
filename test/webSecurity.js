@@ -260,3 +260,91 @@ test("sets strict security headers on HTML, static assets, and API responses", a
         }
     });
 });
+
+test("locks out a client after repeated failed Basic Auth attempts (429), even with correct credentials", async t => {
+    await withServer({ host: "0.0.0.0", authUser: "mike", authPassword: "strong-secret-password" }, async ({ port }) => {
+        const bad = { Authorization: `Basic ${Buffer.from("mike:wrong").toString("base64")}` };
+        for (let i = 0; i < 5; i++) {
+            const res = await request(port, { method: "GET", path: "/", headers: bad });
+            t.is(res.statusCode, 401);
+        }
+        const locked = await request(port, {
+            method: "GET",
+            path: "/",
+            headers: { Authorization: `Basic ${Buffer.from("mike:strong-secret-password").toString("base64")}` },
+        });
+        t.is(locked.statusCode, 429);
+        t.truthy(locked.headers["retry-after"]);
+    });
+});
+
+test("a visit with no credentials does not count towards the lockout", async t => {
+    await withServer({ host: "0.0.0.0", authUser: "mike", authPassword: "strong-secret-password" }, async ({ port }) => {
+        for (let i = 0; i < 10; i++) {
+            const res = await request(port, { method: "GET", path: "/" });
+            t.is(res.statusCode, 401);
+        }
+        const ok = await request(port, {
+            method: "GET",
+            path: "/",
+            headers: { Authorization: `Basic ${Buffer.from("mike:strong-secret-password").toString("base64")}` },
+        });
+        t.is(ok.statusCode, 200);
+    });
+});
+
+test("limits simultaneous crawls (429) and frees the slot when the client disconnects", async t => {
+    // A target that accepts connections but never answers keeps the first crawl running.
+    const sockets = new Set();
+    const hang = http.createServer(() => {});
+    hang.on("connection", s => sockets.add(s));
+    await new Promise(resolve => hang.listen(0, "127.0.0.1", resolve));
+    const hangPort = hang.address().port;
+
+    await withServer({ maxConcurrentCrawls: 1, allowUnsafeOverrides: true }, async ({ port, sessionToken }) => {
+        const crawlBody = JSON.stringify({
+            mode: "list",
+            urls: [`http://127.0.0.1:${hangPort}/`],
+            blockPrivateIPs: false,
+            timeout: 30000,
+            retries: 0,
+        });
+        const headers = {
+            "Content-Type": "application/json",
+            "X-Crawler-Token": sessionToken,
+        };
+
+        const first = http.request({
+            host: "127.0.0.1",
+            port,
+            method: "POST",
+            path: "/api/crawl",
+            headers: { Host: `127.0.0.1:${port}`, ...headers, "Content-Length": Buffer.byteLength(crawlBody) },
+        });
+        first.on("error", () => {});
+        first.end(crawlBody);
+        await new Promise(resolve => {
+            const timer = setInterval(() => {
+                if (sockets.size > 0) {
+                    clearInterval(timer);
+                    resolve();
+                }
+            }, 20);
+        });
+
+        const second = await request(port, { method: "POST", path: "/api/crawl", headers, body: crawlBody });
+        t.is(second.statusCode, 429);
+
+        first.destroy();
+        let freed = false;
+        for (let i = 0; i < 50 && !freed; i++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+            const retry = await request(port, { method: "POST", path: "/api/crawl", headers, body: "{}" });
+            freed = retry.statusCode !== 429; // 400 (no URLs) means the slot was released
+        }
+        t.true(freed);
+    });
+
+    for (const s of sockets) s.destroy();
+    await new Promise(resolve => hang.close(resolve));
+});

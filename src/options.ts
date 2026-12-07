@@ -30,6 +30,7 @@ export const crawlerOnlyOptions = [
     "referer",
     "rejectUnauthorized",
     "blockPrivateIPs",
+    "allowUnresolvableProxyTargets",
     "userParams",
     "autoSelectFamily",
     "autoSelectFamilyAttemptTimeout",
@@ -165,7 +166,7 @@ export const alignOptions = (options: RequestOptions): OptionsInit => {
             // without invoking gotOptions.dnsLookup, so pre-check target DNS locally when proxying.
             beforeRequestHooks.push(async (requestOptions: { url?: string | URL }) => {
                 if (requestOptions.url) {
-                    await assertPublicDns(requestOptions.url, rawDnsLookup);
+                    await assertPublicDns(requestOptions.url, rawDnsLookup, options.allowUnresolvableProxyTargets === true);
                 }
             });
         }
@@ -179,7 +180,7 @@ export const alignOptions = (options: RequestOptions): OptionsInit => {
                     if (updatedOptions.url) {
                         assertPublicUrl(updatedOptions.url);
                         if (options.proxy) {
-                            await assertPublicDns(updatedOptions.url, rawDnsLookup);
+                            await assertPublicDns(updatedOptions.url, rawDnsLookup, options.allowUnresolvableProxyTargets === true);
                         }
                     }
                 },

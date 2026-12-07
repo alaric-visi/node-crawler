@@ -196,7 +196,8 @@ export function createSafeDnsLookup(
 
 export function assertPublicDns(
     rawUrl: string | URL,
-    baseLookup: DnsLookupFn = dns.lookup as unknown as DnsLookupFn
+    baseLookup: DnsLookupFn = dns.lookup as unknown as DnsLookupFn,
+    failOpenOnLookupError = false
 ): Promise<void> {
     const parsed = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
     let hostname = parsed.hostname;
@@ -214,8 +215,14 @@ export function assertPublicDns(
                     reject(err);
                     return;
                 }
-                // Ignore local lookup failures (e.g. ENOTFOUND on split-horizon proxy DNS or mocked hosts)
-                resolve();
+                if (failOpenOnLookupError) {
+                    // Opt-in: the proxy resolves names we cannot (split-horizon / proxy-only networks).
+                    resolve();
+                    return;
+                }
+                // Fail closed: a name we cannot resolve locally might still resolve to an internal
+                // address at the proxy, so we cannot prove it is public.
+                reject(new SsrfBlockedError(`Blocked request to "${hostname}": could not verify it resolves to a public IP (${err.code ?? err.message})`));
                 return;
             }
             if (Array.isArray(address)) {

@@ -17,7 +17,7 @@ This fork hardens both the `Crawler` library and the local Workbench web server 
 ### Library Protections
 - **TLS certificate verification (`rejectUnauthorized: true`)**: Enabled by default on all HTTPS/HTTP2 requests. Set `rejectUnauthorized: false` only for local debugging with self-signed certificates.
 - **SSRF protection (`blockPrivateIPs: true`)**: Enabled by default. Blocks loopback (`127.0.0.0/8`, `::1`), `localhost` / `*.localhost`, RFC 1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`), link-local / cloud metadata (`169.254.0.0/16`), private IPv6 / IPv4-mapped IPv6 / NAT64 addresses, non-HTTP(S) protocols, redirects to private targets, and DNS resolutions returning private IPs (including HTTP/2 and local DNS pre-checks for outbound proxies).
-  - *Proxy note:* When crawling through an outbound HTTP `proxy`, a local DNS pre-check blocks public hostnames resolving to private IPs before `CONNECT` is issued, but authoritative DNS resolution happens at the proxy itself — enforce egress filtering on the proxy if it can reach internal/split-horizon DNS names.
+  - *Proxy fail-closed default (`allowUnresolvableProxyTargets: false`):* When crawling through an outbound HTTP `proxy`, a local DNS pre-check blocks both hostnames resolving to private IPs and hostnames that cannot be resolved locally (`ENOTFOUND`), unless `allowUnresolvableProxyTargets: true` is explicitly set. Authoritative DNS resolution still happens at the proxy itself — enforce egress filtering on the proxy if it can reach internal/split-horizon DNS names.
 - **Proxy credential redaction**: Embedded `user:pass@` credentials in `proxy` and `proxies` URLs are stripped before debug logging.
 - **Clean dependency tree**: `package-lock.json` resolves exclusively from `https://registry.npmjs.org/` with patched runtime dependencies (`undici`).
 
@@ -27,6 +27,7 @@ This fork hardens both the `Crawler` library and the local Workbench web server 
   - Rejects mismatched `Origin` headers and `Sec-Fetch-Site` values other than `same-origin` / `none`.
   - Requires `Content-Type: application/json` (`415` otherwise) and a per-process 32-byte random `X-Crawler-Token` (injected into `index.html` with `Cache-Control: no-store` and verified with `crypto.timingSafeEqual`).
 - **Loopback-only by default**: Refuses to start on non-loopback `HOST` bindings (e.g. `0.0.0.0`, `::`, LAN IPs) unless `AUTH_PASSWORD` is configured, in which case HTTP Basic Auth is enforced across all UI and API routes.
+- **Brute-force and overload limits**: After 5 failed Basic Auth attempts a client is locked out for 60 seconds (`429`). At most 3 crawls run at once (`MAX_CONCURRENT_CRAWLS` to change); further requests get `429` until one finishes or its client disconnects. Basic Auth sends the password unencrypted over plain HTTP, so when binding beyond loopback put the server behind a TLS-terminating reverse proxy.
 - **Locked security defaults**: `blockPrivateIPs` and `rejectUnauthorized` are locked to `true` on the server by default; client attempts to pass `false` return `403 Forbidden` unless the server is explicitly started with `--allow-unsafe` or `ALLOW_UNSAFE_OVERRIDES=true`.
 - **Security headers**: Every response includes strict `Content-Security-Policy` (no `'unsafe-inline'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`.
 - **CSV formula-injection protection**: CSV exports prefix cells starting with `=`, `+`, `-`, `@`, `\t`, `\r`, or leading whitespace followed by `=`, `+`, `-`, `@` with `'` before quoting.
@@ -300,6 +301,7 @@ crawler.send({
       - [`http2`](#http2)
       - [`rejectUnauthorized`](#rejectunauthorized)
       - [`blockPrivateIPs`](#blockprivateips)
+      - [`allowUnresolvableProxyTargets`](#allowunresolvableproxytargets)
       - [`autoSelectFamily`](#autoselectfamily)
       - [`autoSelectFamilyAttemptTimeout`](#autoselectfamilyattempttimeout)
       - [`referer`](#referer)
@@ -625,6 +627,12 @@ crawler.on("schedule", options => {
 -   **Type:** `boolean`
 -   **Default:** `true`
 -   Mitigates SSRF by blocking requests, redirects, and DNS resolutions to loopback, private (RFC 1918 / ULA), link-local, cloud metadata (`169.254.169.254`), and other internal IP ranges. Set to `false` only when intentionally crawling trusted local/internal targets.
+
+#### `allowUnresolvableProxyTargets`
+
+-   **Type:** `boolean`
+-   **Default:** `false`
+-   Only relevant with `blockPrivateIPs` and `proxy`. With a proxy, DNS for the target is resolved by the proxy, so the crawler pre-checks it locally. By default a hostname that cannot be resolved locally is **blocked**, because the proxy might resolve it to an internal address. Set to `true` only on networks where just the proxy has DNS access and you trust the proxy's egress filtering. The local check is also a point-in-time check: enforce egress filtering on the proxy as well.
 
 #### `autoSelectFamily`
 

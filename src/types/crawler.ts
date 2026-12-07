@@ -177,6 +177,14 @@ export type RequestOptions = {
     blockPrivateIPs?: boolean;
 
     /**
+     * @description Only relevant with `blockPrivateIPs` and `proxy`. By default a target hostname that cannot be
+     * resolved locally is blocked, because the proxy might resolve it to an internal address. Set to true on networks
+     * where only the proxy has DNS access (accepts that risk).
+     * @default false
+     */
+    allowUnresolvableProxyTargets?: boolean;
+
+    /**
      * @deprecated Please use "decompress" instead.
      */
     gzip?: boolean;

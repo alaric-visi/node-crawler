@@ -217,3 +217,35 @@ testCb(test, "proxy: blocks hostname whose local DNS resolves to a private IP be
         });
     });
 });
+
+const failingLookup = (_hostname, options, cb) => {
+    const callback = typeof options === "function" ? options : cb;
+    const err = Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
+    callback(err);
+};
+
+testCb(test, "proxy: fails closed when the target cannot be resolved locally", t => {
+    let proxyHit = false;
+    const proxyServer = http.createServer();
+    proxyServer.on("connect", (_req, socket) => {
+        proxyHit = true;
+        socket.end("HTTP/1.1 200 Connection Established\r\n\r\n");
+    });
+
+    proxyServer.listen(0, "127.0.0.1", () => {
+        const port = proxyServer.address().port;
+        const crawler = new Crawler({ blockPrivateIPs: true, retries: 0, jQuery: false });
+        crawler.add({
+            url: "https://internal-only.example.com/",
+            proxy: `http://127.0.0.1:${port}`,
+            dnsLookup: failingLookup,
+            callback: (error, _res, done) => {
+                t.truthy(error);
+                t.is(error.code, "ERR_SSRF_BLOCKED");
+                t.false(proxyHit);
+                done();
+                proxyServer.close(() => t.end());
+            },
+        });
+    });
+});
