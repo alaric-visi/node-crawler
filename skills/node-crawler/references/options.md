@@ -153,6 +153,18 @@ Pass through directly to the underlying request.
 - **Default:** `false`
 - Use HTTP/2 protocol.
 
+### `rejectUnauthorized`
+
+- **Type:** `boolean`
+- **Default:** `true`
+- Verify TLS certificates on HTTPS requests. Only set to `false` for local debugging with self-signed certificates; never disable in production.
+
+### `blockPrivateIPs`
+
+- **Type:** `boolean`
+- **Default:** `false`
+- Enable SSRF protection by blocking requests (including redirects and DNS resolutions) to loopback, private (RFC 1918 / ULA), link-local, cloud metadata (`169.254.169.254`), and other internal IP ranges. Set to `true` whenever URLs may come from untrusted users.
+
 ### `autoSelectFamily`
 
 - **Type:** `boolean`

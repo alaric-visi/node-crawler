@@ -157,7 +157,7 @@ c.add({ url: "...", rateLimiterId: 2, proxy: "http://p2:port" });
 c.add({ url: "https://...", http2: true, callback: (e, res, done) => { done(); } });
 ```
 
-When using Charles or self-signed certs, add `rejectUnauthorized: false`.
+When debugging locally with Charles or self-signed certs, you can set `rejectUnauthorized: false` — do not use this in production, as it disables TLS certificate verification.
 
 ## Passing context data
 

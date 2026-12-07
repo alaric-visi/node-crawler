@@ -182,7 +182,8 @@ c.add({
   },
 });
 
-// With proxy + Charles (self-signed cert)
+// Local debugging only: proxy + Charles (self-signed cert).
+// Do NOT set rejectUnauthorized: false in production.
 c.add({
   url: "https://example.com",
   http2: true,

@@ -17,6 +17,14 @@ const options = [
         },
     },
     {
+        files: ["web/public/**/*.js"],
+        languageOptions: {
+            globals: { ...globals.browser },
+            ecmaVersion: 2020,
+            sourceType: "module",
+        },
+    },
+    {
         name: "Crawler",
         files: ["src/**/*.ts"],
         rules: {

@@ -1,10 +1,10 @@
 {
     "name": "crawler",
     "version": "2.1.1",
-    "description": "Crawler is a ready-to-use web spider that works with proxies, asynchrony, rate limit, configurable request pools, jQuery, and HTTP/2 support.",
+    "description": "Domain spider & crawl workbench web app (spreadsheet UI for Titles, H1s, Meta Descriptions & CSS elements) built on a security-hardened fork of node-crawler.",
     "repository": {
         "type": "git",
-        "url": "https://github.com/bda-research/node-crawler.git"
+        "url": "https://github.com/alaric-visi/node-crawler.git"
     },
     "exports": {
         ".": {
@@ -16,7 +16,8 @@
         "build": "tsup src/index.ts --format cjs,esm --clean",
         "prepublishOnly": "npm run build",
         "test": "NODE_ENV=test ava",
-        "cover": "NODE_ENV=test c8 ava"
+        "cover": "NODE_ENV=test c8 ava",
+        "web": "node web/server.mjs"
     },
     "engines": {
         "node": ">=22"

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Node Crawler — Domain Spider</title>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-left">
+            <button type="button" id="btn-toggle-sidebar" class="btn btn-secondary" aria-expanded="true" aria-controls="config-panel">
+                Hide Controls
+            </button>
+            <div class="brand">
+                <span class="brand-dot" aria-hidden="true"></span>
+                <div>
+                    <h1>Node Crawler Spider</h1>
+                    <p class="subtitle">Domain spider for Titles, H1s, Meta Descriptions &amp; CSS elements</p>
+                </div>
+            </div>
+        </div>
+        <div class="header-badges">
+            <span id="badge-tls" class="pill pill-safe">TLS: Verified</span>
+            <span id="badge-ssrf" class="pill pill-safe">SSRF: Protected</span>
+            <span id="badge-queue" class="pill pill-neutral">Queue: 0</span>
+        </div>
+    </header>
+
+    <main id="layout" class="layout">
+        <aside id="config-panel" class="panel config-panel" aria-label="Crawl Configuration">
+            <div class="sidebar-header">
+                <span class="sidebar-title">Controls</span>
+                <button type="button" id="btn-close-sidebar" class="btn-icon" title="Hide controls" aria-label="Hide controls">✕</button>
+            </div>
+
+            <div class="mode-switch" role="tablist" aria-label="Crawl mode">
+                <button type="button" id="mode-spider" class="mode-btn active" role="tab" aria-selected="true">Domain Spider</button>
+                <button type="button" id="mode-list" class="mode-btn" role="tab" aria-selected="false">URL List</button>
+            </div>
+
+            <form id="crawl-form">
+                <div id="spider-fields">
+                    <div class="field-header">
+                        <label for="startUrl">Homepage URL</label>
+                        <button type="button" id="btn-spider-example" class="btn-link">Load example</button>
+                    </div>
+                    <input
+                        id="startUrl"
+                        name="startUrl"
+                        type="text"
+                        placeholder="https://example.com"
+                    />
+
+                    <div class="grid-2">
+                        <div class="field">
+                            <label for="maxPages">Max pages <span class="hint">(1–500)</span></label>
+                            <input id="maxPages" name="maxPages" type="number" min="1" max="500" value="25" />
+                        </div>
+                        <div class="field">
+                            <label for="maxDepth">Max depth <span class="hint">(0–10)</span></label>
+                            <input id="maxDepth" name="maxDepth" type="number" min="0" max="10" value="3" />
+                        </div>
+                    </div>
+
+                    <div class="toggles">
+                        <label class="toggle">
+                            <input id="includeSubdomains" name="includeSubdomains" type="checkbox" />
+                            <span>Include subdomains</span>
+                        </label>
+                        <label class="toggle">
+                            <input id="ignoreQuery" name="ignoreQuery" type="checkbox" checked />
+                            <span>Ignore query strings (dedupe ?params)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div id="list-fields" hidden>
+                    <div class="field-header">
+                        <label for="urls">Target URLs <span class="hint">(one per line, max 100)</span></label>
+                        <button type="button" id="btn-examples" class="btn-link">Load examples</button>
+                    </div>
+                    <textarea
+                        id="urls"
+                        name="urls"
+                        rows="6"
+                        placeholder="https://github.com&#10;https://news.ycombinator.com"
+                    ></textarea>
+                </div>
+
+                <div class="field">
+                    <label for="selector">Custom CSS Selector <span class="hint">(optional, in addition to Title/H1/Meta)</span></label>
+                    <input
+                        id="selector"
+                        name="selector"
+                        type="text"
+                        placeholder="e.g. h2, .price, link[rel='canonical']"
+                    />
+                </div>
+
+                <div class="toggles">
+                    <label class="toggle">
+                        <input id="blockPrivateIPs" name="blockPrivateIPs" type="checkbox" checked />
+                        <span>Block private IPs (SSRF)</span>
+                    </label>
+                    <label class="toggle">
+                        <input id="rejectUnauthorized" name="rejectUnauthorized" type="checkbox" checked />
+                        <span>Verify TLS certificates</span>
+                    </label>
+                    <label class="toggle">
+                        <input id="http2" name="http2" type="checkbox" />
+                        <span>Use HTTP/2</span>
+                    </label>
+                </div>
+
+                <div class="grid-2">
+                    <div class="field">
+                        <label for="maxConnections">Max connections</label>
+                        <input id="maxConnections" name="maxConnections" type="number" min="1" max="20" value="5" />
+                    </div>
+                    <div class="field">
+                        <label for="rateLimit">Rate limit (ms)</label>
+                        <input id="rateLimit" name="rateLimit" type="number" min="0" max="10000" step="100" value="0" />
+                    </div>
+                    <div class="field">
+                        <label for="timeout">Timeout (ms)</label>
+                        <input id="timeout" name="timeout" type="number" min="1000" max="60000" step="1000" value="15000" />
+                    </div>
+                    <div class="field">
+                        <label for="retries">Retries</label>
+                        <input id="retries" name="retries" type="number" min="0" max="3" value="1" />
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="userAgent">Custom User-Agent <span class="hint">(optional)</span></label>
+                    <input id="userAgent" name="userAgent" type="text" placeholder="Leave blank for default Chrome UA" />
+                </div>
+
+                <div class="actions">
+                    <button type="submit" id="btn-start" class="btn btn-primary">Start Crawl</button>
+                    <button type="button" id="btn-cancel" class="btn btn-danger" disabled>Cancel</button>
+                </div>
+                <p id="form-error" class="form-error" role="alert" hidden></p>
+            </form>
+        </aside>
+
+        <section class="panel results-panel" aria-label="Crawl Results Spreadsheet">
+            <div class="results-toolbar">
+                <div class="stats">
+                    <div class="stat">
+                        <span class="stat-label">Crawled</span>
+                        <span id="stat-progress" class="stat-value">0 / 0</span>
+                    </div>
+                    <div class="stat">
+                        <span class="stat-label">OK</span>
+                        <span id="stat-ok" class="stat-value text-ok">0</span>
+                    </div>
+                    <div class="stat">
+                        <span class="stat-label">Failed</span>
+                        <span id="stat-fail" class="stat-value text-err">0</span>
+                    </div>
+                    <div class="stat">
+                        <span class="stat-label">Elapsed</span>
+                        <span id="stat-elapsed" class="stat-value">—</span>
+                    </div>
+                </div>
+                <div class="toolbar-controls">
+                    <input id="filter-input" class="filter-input" type="text" placeholder="Filter rows..." aria-label="Filter rows" />
+                    <label class="inline-toggle" title="Wrap long cell text across multiple lines">
+                        <input id="toggle-wrap" type="checkbox" />
+                        <span>Wrap</span>
+                    </label>
+                    <button type="button" id="btn-export-json" class="btn btn-secondary" disabled>JSON</button>
+                    <button type="button" id="btn-export-csv" class="btn btn-secondary" disabled>CSV</button>
+                    <button type="button" id="btn-clear" class="btn btn-ghost" disabled>Clear</button>
+                </div>
+            </div>
+
+            <div class="progress-track" aria-hidden="true">
+                <div id="progress-bar" class="progress-bar"></div>
+            </div>
+
+            <div id="results-table-wrap" class="sheet-wrap">
+                <table id="results-table" class="sheet-table">
+                    <colgroup id="sheet-colgroup">
+                        <col data-col="row" style="width: 48px" />
+                        <col data-col="status" style="width: 82px" />
+                        <col data-col="depth" style="width: 66px" />
+                        <col data-col="url" style="width: 280px" />
+                        <col data-col="title" style="width: 240px" />
+                        <col data-col="h1" style="width: 220px" />
+                        <col data-col="meta" style="width: 300px" />
+                        <col data-col="matches" style="width: 200px" />
+                        <col data-col="size" style="width: 84px" />
+                        <col data-col="time" style="width: 84px" />
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th data-col="row">#<span class="col-resizer" data-col="row"></span></th>
+                            <th data-col="status">Status<span class="col-resizer" data-col="status"></span></th>
+                            <th data-col="depth">Depth<span class="col-resizer" data-col="depth"></span></th>
+                            <th data-col="url">URL<span class="col-resizer" data-col="url"></span></th>
+                            <th data-col="title">Title<span class="col-resizer" data-col="title"></span></th>
+                            <th data-col="h1">H1<span class="col-resizer" data-col="h1"></span></th>
+                            <th data-col="meta">Meta Description<span class="col-resizer" data-col="meta"></span></th>
+                            <th data-col="matches">CSS Matches<span class="col-resizer" data-col="matches"></span></th>
+                            <th data-col="size">Size<span class="col-resizer" data-col="size"></span></th>
+                            <th data-col="time">Time<span class="col-resizer" data-col="time"></span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="results-tbody"></tbody>
+                </table>
+            </div>
+
+            <div id="detail-panel" class="detail-panel" hidden>
+                <div class="detail-header">
+                    <h2 id="detail-url">Row Inspector</h2>
+                    <button type="button" id="btn-close-detail" class="btn btn-ghost">Close</button>
+                </div>
+                <div class="detail-tabs" role="tablist">
+                    <button type="button" class="tab active" data-tab="summary">Page &amp; CSS Data</button>
+                    <button type="button" class="tab" data-tab="headers">Headers</button>
+                </div>
+                <div id="detail-content" class="detail-content"></div>
+            </div>
+        </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -171,6 +171,12 @@ export type RequestOptions = {
     rejectUnauthorized?: boolean;
 
     /**
+     * @description If true, block requests (and redirects / DNS resolutions) to private, loopback, link-local, and internal IP addresses to mitigate SSRF.
+     * @default false
+     */
+    blockPrivateIPs?: boolean;
+
+    /**
      * @deprecated Please use "decompress" instead.
      */
     gzip?: boolean;

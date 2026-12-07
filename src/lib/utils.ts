@@ -35,6 +35,20 @@ export const isValidUrl = (url: string): boolean => {
     }
 };
 
+export const redactUrlCredentials = (url: string): string => {
+    try {
+        const parsed = new URL(url);
+        if (!parsed.username && !parsed.password) {
+            return url;
+        }
+        parsed.username = "";
+        parsed.password = "";
+        return parsed.toString();
+    } catch (_e) {
+        return url.replace(/^([^/]*?\/\/)?[^/@]+@/, "$1***@");
+    }
+};
+
 // export function flattenDeep<T>(array: T[]): T[];
 /**
  *

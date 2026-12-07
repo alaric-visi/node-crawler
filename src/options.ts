@@ -3,6 +3,7 @@ import type { OptionsInit } from "got";
 import { HttpProxyAgent, HttpsProxyAgent } from "hpagent";
 import http2Wrapper from "http2-wrapper";
 import { cleanObject, getType, isValidUrl } from "./lib/utils.js";
+import { assertPublicUrl, createSafeDnsLookup } from "./lib/ssrf.js";
 import { RequestConfig, RequestOptions, CrawlerOptions } from "./types/crawler.js";
 
 export const globalOnlyOptions = [
@@ -28,6 +29,7 @@ export const crawlerOnlyOptions = [
     "isJson",
     "referer",
     "rejectUnauthorized",
+    "blockPrivateIPs",
     "userParams",
     "autoSelectFamily",
     "autoSelectFamilyAttemptTimeout",
@@ -134,6 +136,28 @@ export const alignOptions = (options: RequestOptions): OptionsInit => {
         else {
             gotOptions.https.rejectUnauthorized = sslConfig;
         }
+    }
+
+    if (options.blockPrivateIPs === true) {
+        if (options.url) {
+            assertPublicUrl(options.url as string | URL);
+        }
+        gotOptions.dnsLookup = createSafeDnsLookup(gotOptions.dnsLookup);
+        const existingHooks = gotOptions.hooks ?? {};
+        const existingBeforeRedirect = Array.isArray(existingHooks.beforeRedirect)
+            ? existingHooks.beforeRedirect
+            : [];
+        gotOptions.hooks = {
+            ...existingHooks,
+            beforeRedirect: [
+                ...existingBeforeRedirect,
+                (updatedOptions: { url?: string | URL }) => {
+                    if (updatedOptions.url) {
+                        assertPublicUrl(updatedOptions.url);
+                    }
+                },
+            ],
+        };
     }
 
     const defaultagent = options["proxy"] ? {

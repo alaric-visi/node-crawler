@@ -1,6 +1,6 @@
 import { EventEmitter } from "events";
 import { Cluster } from "./rateLimiter/index.js";
-import { isBoolean, isFunction, setDefaults, flattenDeep, lowerObjectKeys, isNumber } from "./lib/utils.js";
+import { isBoolean, isFunction, setDefaults, flattenDeep, lowerObjectKeys, isNumber, redactUrlCredentials } from "./lib/utils.js";
 import { getValidOptions, alignOptions, getCharset, renameOptionParams } from "./options.js";
 import { getLogger } from "./logger.js";
 import type { CrawlerOptions, RequestOptions, RequestConfig, CrawlerResponse } from "./types/crawler.js";
@@ -46,7 +46,8 @@ class Crawler extends EventEmitter {
             timeout: 20000,
             isJson: false,
             silence: false,
-            rejectUnauthorized: false, // set to "true" in production environment.
+            rejectUnauthorized: true,
+            blockPrivateIPs: false,
             userAgents: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
         };
         options = renameOptionParams(options);
@@ -121,8 +122,13 @@ class Crawler extends EventEmitter {
     };
 
     private _execute = async (options: CrawlerOptions): Promise<CrawlerResponse> => {
-        if (options.proxy) log.debug(`Using proxy: ${options.proxy}`);
-        else if (options.proxies) log.debug(`Using proxies: ${options.proxies}`);
+        if (options.proxy) log.debug(`Using proxy: ${redactUrlCredentials(options.proxy)}`);
+        else if (options.proxies) {
+            const safeProxies = Array.isArray(options.proxies)
+                ? options.proxies.map(redactUrlCredentials)
+                : redactUrlCredentials(String(options.proxies));
+            log.debug(`Using proxies: ${safeProxies}`);
+        }
 
         options.headers = options.headers ?? {};
         options.headers = lowerObjectKeys(options.headers);
@@ -181,7 +187,7 @@ class Crawler extends EventEmitter {
 
     private _handler = (error: unknown, options: RequestOptions, response?: CrawlerResponse): CrawlerResponse => {
         if (error) {
-            if (options.retries && options.retries > 0) {
+            if (options.retries && options.retries > 0 && (error as NodeJS.ErrnoException).code !== "ERR_SSRF_BLOCKED") {
                 log.warn(`${error} occurred on ${options.url}. ${options.retries ? `(${options.retries} retries left)` : ""}`);
                 setTimeout(() => {
                     options.retries!--;
@@ -249,7 +255,7 @@ class Crawler extends EventEmitter {
     };
 
     public get queueSize(): number {
-        return 0;
+        return this._limiters.unfinishedSize;
     }
 
     /**
