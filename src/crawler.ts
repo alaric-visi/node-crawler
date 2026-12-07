@@ -47,7 +47,7 @@ class Crawler extends EventEmitter {
             isJson: false,
             silence: false,
             rejectUnauthorized: true,
-            blockPrivateIPs: false,
+            blockPrivateIPs: true,
             userAgents: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
         };
         options = renameOptionParams(options);

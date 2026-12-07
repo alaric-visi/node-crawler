@@ -1,3 +1,5 @@
+import { buildResultsCsv } from "./csv.js";
+
 const layout = document.getElementById("layout");
 const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
 const btnCloseSidebar = document.getElementById("btn-close-sidebar");
@@ -55,6 +57,11 @@ const detailPanel = document.getElementById("detail-panel");
 const detailUrl = document.getElementById("detail-url");
 const detailContent = document.getElementById("detail-content");
 const tabButtons = Array.from(document.querySelectorAll(".tab"));
+
+const crawlerTokenMeta = document.querySelector("meta[name='crawler-token']");
+const allowUnsafeMeta = document.querySelector("meta[name='crawler-allow-unsafe']");
+const crawlerToken = crawlerTokenMeta ? crawlerTokenMeta.content : "";
+const allowUnsafeOverrides = allowUnsafeMeta ? allowUnsafeMeta.content === "true" : false;
 
 let mode = "spider";
 let results = [];
@@ -168,6 +175,16 @@ function updateSecurityBadges() {
 
 rejectUnauthorizedInput.addEventListener("change", updateSecurityBadges);
 blockPrivateInput.addEventListener("change", updateSecurityBadges);
+if (!allowUnsafeOverrides) {
+    blockPrivateInput.checked = true;
+    blockPrivateInput.disabled = true;
+    rejectUnauthorizedInput.checked = true;
+    rejectUnauthorizedInput.disabled = true;
+    const ssrfHint = document.getElementById("ssrf-lock-hint");
+    const tlsHint = document.getElementById("tls-lock-hint");
+    if (ssrfHint) ssrfHint.textContent = "(locked)";
+    if (tlsHint) tlsHint.textContent = "(locked)";
+}
 updateSecurityBadges();
 
 btnSpiderExample.addEventListener("click", () => {
@@ -465,7 +482,10 @@ form.addEventListener("submit", async event => {
     try {
         const response = await fetch("/api/crawl", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                "X-Crawler-Token": crawlerToken,
+            },
             signal: controller.signal,
             body: JSON.stringify(body),
         });
@@ -541,43 +561,6 @@ btnExportJson.addEventListener("click", () => {
     downloadFile("crawl-results.json", JSON.stringify(results, null, 2), "application/json");
 });
 
-function csvEscape(val) {
-    const str = String(val ?? "");
-    return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, "\"\"")}"` : str;
-}
-
 btnExportCsv.addEventListener("click", () => {
-    const header = [
-        "url",
-        "depth",
-        "discoveredFrom",
-        "ok",
-        "statusCode",
-        "errorCode",
-        "error",
-        "title",
-        "h1",
-        "metaDescription",
-        "cssMatchesCount",
-        "cssMatches",
-        "bytes",
-        "durationMs",
-    ];
-    const rows = results.map(r => [
-        r.url,
-        r.depth ?? 0,
-        r.discoveredFrom ?? "",
-        r.ok,
-        r.statusCode ?? "",
-        r.errorCode ?? "",
-        r.error ?? "",
-        r.title ?? "",
-        r.h1 ?? "",
-        r.metaDescription ?? "",
-        r.matches?.length ?? 0,
-        (r.matches || []).join(" | "),
-        r.bytes ?? 0,
-        r.durationMs ?? 0,
-    ].map(csvEscape).join(","));
-    downloadFile("crawl-results.csv", [header.join(","), ...rows].join("\n"), "text/csv");
+    downloadFile("crawl-results.csv", buildResultsCsv(results), "text/csv");
 });

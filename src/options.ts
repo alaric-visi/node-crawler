@@ -3,7 +3,7 @@ import type { OptionsInit } from "got";
 import { HttpProxyAgent, HttpsProxyAgent } from "hpagent";
 import http2Wrapper from "http2-wrapper";
 import { cleanObject, getType, isValidUrl } from "./lib/utils.js";
-import { assertPublicUrl, createSafeDnsLookup } from "./lib/ssrf.js";
+import { assertPublicDns, assertPublicUrl, createSafeDnsLookup, SsrfBlockedError } from "./lib/ssrf.js";
 import { RequestConfig, RequestOptions, CrawlerOptions } from "./types/crawler.js";
 
 export const globalOnlyOptions = [
@@ -142,20 +142,51 @@ export const alignOptions = (options: RequestOptions): OptionsInit => {
         if (options.url) {
             assertPublicUrl(options.url as string | URL);
         }
-        gotOptions.dnsLookup = createSafeDnsLookup(gotOptions.dnsLookup);
+        const rawDnsLookup = gotOptions.dnsLookup;
+        let blockedDnsError: SsrfBlockedError | null = null;
+        gotOptions.dnsLookup = createSafeDnsLookup(rawDnsLookup, err => {
+            blockedDnsError = err;
+        });
+
         const existingHooks = gotOptions.hooks ?? {};
+        const existingBeforeRequest = Array.isArray(existingHooks.beforeRequest)
+            ? existingHooks.beforeRequest
+            : [];
         const existingBeforeRedirect = Array.isArray(existingHooks.beforeRedirect)
             ? existingHooks.beforeRedirect
             : [];
+        const existingBeforeError = Array.isArray(existingHooks.beforeError)
+            ? existingHooks.beforeError
+            : [];
+
+        const beforeRequestHooks = [...existingBeforeRequest];
+        if (options.proxy) {
+            // Proxy agents (hpagent / http2-wrapper proxies) issue CONNECT directly to the proxy
+            // without invoking gotOptions.dnsLookup, so pre-check target DNS locally when proxying.
+            beforeRequestHooks.push(async (requestOptions: { url?: string | URL }) => {
+                if (requestOptions.url) {
+                    await assertPublicDns(requestOptions.url, rawDnsLookup);
+                }
+            });
+        }
+
         gotOptions.hooks = {
             ...existingHooks,
+            beforeRequest: beforeRequestHooks,
             beforeRedirect: [
                 ...existingBeforeRedirect,
-                (updatedOptions: { url?: string | URL }) => {
+                async (updatedOptions: { url?: string | URL }) => {
                     if (updatedOptions.url) {
                         assertPublicUrl(updatedOptions.url);
+                        if (options.proxy) {
+                            await assertPublicDns(updatedOptions.url, rawDnsLookup);
+                        }
                     }
                 },
+            ],
+            beforeError: [
+                ...existingBeforeError,
+                (error: Error) => (blockedDnsError ? (blockedDnsError as unknown as typeof error) : error),
             ],
         };
     }

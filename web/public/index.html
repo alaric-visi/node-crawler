@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="crawler-token" content="__CRAWLER_TOKEN__" />
+    <meta name="crawler-allow-unsafe" content="__ALLOW_UNSAFE__" />
     <title>Node Crawler — Domain Spider</title>
     <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -99,13 +101,13 @@
                 </div>
 
                 <div class="toggles">
-                    <label class="toggle">
+                    <label class="toggle" title="Locked by server unless started with --allow-unsafe">
                         <input id="blockPrivateIPs" name="blockPrivateIPs" type="checkbox" checked />
-                        <span>Block private IPs (SSRF)</span>
+                        <span>Block private IPs (SSRF) <span id="ssrf-lock-hint" class="hint"></span></span>
                     </label>
-                    <label class="toggle">
+                    <label class="toggle" title="Locked by server unless started with --allow-unsafe">
                         <input id="rejectUnauthorized" name="rejectUnauthorized" type="checkbox" checked />
-                        <span>Verify TLS certificates</span>
+                        <span>Verify TLS certificates <span id="tls-lock-hint" class="hint"></span></span>
                     </label>
                     <label class="toggle">
                         <input id="http2" name="http2" type="checkbox" />
@@ -184,16 +186,16 @@
             <div id="results-table-wrap" class="sheet-wrap">
                 <table id="results-table" class="sheet-table">
                     <colgroup id="sheet-colgroup">
-                        <col data-col="row" style="width: 48px" />
-                        <col data-col="status" style="width: 82px" />
-                        <col data-col="depth" style="width: 66px" />
-                        <col data-col="url" style="width: 280px" />
-                        <col data-col="title" style="width: 240px" />
-                        <col data-col="h1" style="width: 220px" />
-                        <col data-col="meta" style="width: 300px" />
-                        <col data-col="matches" style="width: 200px" />
-                        <col data-col="size" style="width: 84px" />
-                        <col data-col="time" style="width: 84px" />
+                        <col data-col="row" />
+                        <col data-col="status" />
+                        <col data-col="depth" />
+                        <col data-col="url" />
+                        <col data-col="title" />
+                        <col data-col="h1" />
+                        <col data-col="meta" />
+                        <col data-col="matches" />
+                        <col data-col="size" />
+                        <col data-col="time" />
                     </colgroup>
                     <thead>
                         <tr>

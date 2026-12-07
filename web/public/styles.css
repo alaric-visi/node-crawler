@@ -483,6 +483,16 @@ input:focus {
 }
 
 /* Spreadsheet grid */
+#sheet-colgroup col[data-col="row"] { width: 48px; }
+#sheet-colgroup col[data-col="status"] { width: 82px; }
+#sheet-colgroup col[data-col="depth"] { width: 66px; }
+#sheet-colgroup col[data-col="url"] { width: 280px; }
+#sheet-colgroup col[data-col="title"] { width: 240px; }
+#sheet-colgroup col[data-col="h1"] { width: 220px; }
+#sheet-colgroup col[data-col="meta"] { width: 300px; }
+#sheet-colgroup col[data-col="matches"] { width: 200px; }
+#sheet-colgroup col[data-col="size"] { width: 84px; }
+#sheet-colgroup col[data-col="time"] { width: 84px; }
 .sheet-wrap {
     flex: 1;
     min-height: 0;

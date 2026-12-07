@@ -1,6 +1,7 @@
 {
-    "name": "crawler",
+    "name": "node-crawler-workbench",
     "version": "2.1.1",
+    "private": true,
     "description": "Domain spider & crawl workbench web app (spreadsheet UI for Titles, H1s, Meta Descriptions & CSS elements) built on a security-hardened fork of node-crawler.",
     "repository": {
         "type": "git",
@@ -21,9 +22,6 @@
     },
     "engines": {
         "node": ">=22"
-    },
-    "publishConfig": {
-        "registry": "https://registry.npmjs.org/"
     },
     "type": "module",
     "keywords": [

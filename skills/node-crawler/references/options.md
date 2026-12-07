@@ -162,8 +162,8 @@ Pass through directly to the underlying request.
 ### `blockPrivateIPs`
 
 - **Type:** `boolean`
-- **Default:** `false`
-- Enable SSRF protection by blocking requests (including redirects and DNS resolutions) to loopback, private (RFC 1918 / ULA), link-local, cloud metadata (`169.254.169.254`), and other internal IP ranges. Set to `true` whenever URLs may come from untrusted users.
+- **Default:** `true`
+- Enable SSRF protection by blocking requests (including redirects and DNS resolutions) to loopback, private (RFC 1918 / ULA), link-local, cloud metadata (`169.254.169.254`), and other internal IP ranges. Set to `false` only if you intentionally need to crawl local/internal services. Note: when using an outbound `proxy`, a local DNS pre-check catches public DNS names pointing to private IPs, but authoritative DNS resolution happens at the proxy itself — enforce egress filtering on the proxy as well.
 
 ### `autoSelectFamily`
 

@@ -1,20 +1,35 @@
 import test from "ava";
+import http from "http";
 import { testCb } from "./lib/avaTestCb.js";
 import nock from "nock";
+import http2Wrapper from "http2-wrapper";
 import Crawler from "../dist/index.js";
 
 test.before(() => {
     nock.cleanAll();
 });
 
-test("blockPrivateIPs defaults to false", t => {
+test("blockPrivateIPs defaults to true", t => {
     const crawler = new Crawler();
-    t.is(crawler.options.blockPrivateIPs, false);
+    t.is(crawler.options.blockPrivateIPs, true);
 });
 
-testCb(test, "allows loopback requests when blockPrivateIPs is false (default)", t => {
-    nock("http://127.0.0.1:8123").get("/").reply(200, "local ok");
+testCb(test, "blocks loopback requests by default when blockPrivateIPs is omitted", t => {
     const crawler = new Crawler({ retries: 0, jQuery: false });
+    crawler.add({
+        url: "http://127.0.0.1:8123/",
+        callback: (error, _res, done) => {
+            t.truthy(error);
+            t.is(error.code, "ERR_SSRF_BLOCKED");
+            done();
+            t.end();
+        },
+    });
+});
+
+testCb(test, "allows loopback requests when blockPrivateIPs is explicitly set to false", t => {
+    nock("http://127.0.0.1:8123").get("/").reply(200, "local ok");
+    const crawler = new Crawler({ blockPrivateIPs: false, retries: 0, jQuery: false });
     crawler.add({
         url: "http://127.0.0.1:8123/",
         callback: (error, res, done) => {
@@ -122,5 +137,83 @@ testCb(test, "blocks hostname whose DNS resolves to a private IP", t => {
             done();
             t.end();
         },
+    });
+});
+
+testCb(test, "http2: true blocks hostname whose DNS resolves to a private IP", t => {
+    const crawler = new Crawler({ blockPrivateIPs: true, retries: 0, jQuery: false });
+    crawler.add({
+        url: "https://rebind-h2.example.com/",
+        http2: true,
+        dnsLookup: (_hostname, options, cb) => {
+            const callback = typeof options === "function" ? options : cb;
+            if (typeof options === "object" && options && options.all) {
+                callback(null, [{ address: "127.0.0.1", family: 4 }]);
+            } else {
+                callback(null, "127.0.0.1", 4);
+            }
+        },
+        callback: (error, _res, done) => {
+            t.truthy(error);
+            t.is(error.code, "ERR_SSRF_BLOCKED");
+            done();
+            t.end();
+        },
+    });
+});
+
+testCb(test, "http2: true still surfaces ERR_SSRF_BLOCKED when ALPN is cached", t => {
+    http2Wrapper.auto.protocolCache.set("rebind-cached-h2.example.com:443:h2,http/1.1", "h2");
+    const crawler = new Crawler({ blockPrivateIPs: true, retries: 0, jQuery: false });
+    crawler.add({
+        url: "https://rebind-cached-h2.example.com/",
+        http2: true,
+        dnsLookup: (_hostname, options, cb) => {
+            const callback = typeof options === "function" ? options : cb;
+            if (typeof options === "object" && options && options.all) {
+                callback(null, [{ address: "127.0.0.1", family: 4 }]);
+            } else {
+                callback(null, "127.0.0.1", 4);
+            }
+        },
+        callback: (error, _res, done) => {
+            t.truthy(error);
+            t.is(error.code, "ERR_SSRF_BLOCKED");
+            done();
+            t.end();
+        },
+    });
+});
+
+testCb(test, "proxy: blocks hostname whose local DNS resolves to a private IP before hitting proxy", t => {
+    let proxyHit = false;
+    const proxyServer = http.createServer();
+    proxyServer.on("connect", (_req, socket) => {
+        proxyHit = true;
+        socket.end("HTTP/1.1 200 Connection Established\r\n\r\n");
+    });
+
+    proxyServer.listen(0, "127.0.0.1", () => {
+        const port = proxyServer.address().port;
+        const crawler = new Crawler({ blockPrivateIPs: true, retries: 0, jQuery: false });
+        crawler.add({
+            url: "https://rebind-proxy.example.com/",
+            proxy: `http://127.0.0.1:${port}`,
+            dnsLookup: (_hostname, options, cb) => {
+                const callback = typeof options === "function" ? options : cb;
+                if (typeof options === "object" && options && options.all) {
+                    callback(null, [{ address: "169.254.169.254", family: 4 }]);
+                } else {
+                    callback(null, "169.254.169.254", 4);
+                }
+            },
+            callback: (error, _res, done) => {
+                t.truthy(error);
+                t.is(error.code, "ERR_SSRF_BLOCKED");
+                t.false(proxyHit);
+                done();
+                proxyServer.close(() => t.end());
+            },
+        });
     });
 });

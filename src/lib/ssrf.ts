@@ -158,7 +158,10 @@ type DnsLookupFn = (
     callback?: LookupCallback
 ) => void;
 
-export function createSafeDnsLookup(baseLookup: DnsLookupFn = dns.lookup as unknown as DnsLookupFn): DnsLookupFn {
+export function createSafeDnsLookup(
+    baseLookup: DnsLookupFn = dns.lookup as unknown as DnsLookupFn,
+    onBlock?: (err: SsrfBlockedError) => void
+): DnsLookupFn {
     return (hostname, options, callback) => {
         const cb: LookupCallback = typeof options === "function" ? options : callback!;
         const opts = typeof options === "function" ? {} : options;
@@ -171,7 +174,9 @@ export function createSafeDnsLookup(baseLookup: DnsLookupFn = dns.lookup as unkn
             if (Array.isArray(address)) {
                 for (const entry of address) {
                     if (isPrivateIP(entry.address)) {
-                        cb(new SsrfBlockedError(`Blocked request to "${hostname}" resolved to private/internal IP "${entry.address}"`), []);
+                        const blocked = new SsrfBlockedError(`Blocked request to "${hostname}" resolved to private/internal IP "${entry.address}"`);
+                        onBlock?.(blocked);
+                        cb(blocked, []);
                         return;
                     }
                 }
@@ -179,10 +184,55 @@ export function createSafeDnsLookup(baseLookup: DnsLookupFn = dns.lookup as unkn
                 return;
             }
             if (isPrivateIP(address)) {
-                cb(new SsrfBlockedError(`Blocked request to "${hostname}" resolved to private/internal IP "${address}"`), "", 0);
+                const blocked = new SsrfBlockedError(`Blocked request to "${hostname}" resolved to private/internal IP "${address}"`);
+                onBlock?.(blocked);
+                cb(blocked, "", 0);
                 return;
             }
             cb(null, address, family);
         });
     };
+}
+
+export function assertPublicDns(
+    rawUrl: string | URL,
+    baseLookup: DnsLookupFn = dns.lookup as unknown as DnsLookupFn
+): Promise<void> {
+    const parsed = rawUrl instanceof URL ? rawUrl : new URL(rawUrl);
+    let hostname = parsed.hostname;
+    if (hostname.startsWith("[") && hostname.endsWith("]")) {
+        hostname = hostname.slice(1, -1);
+    }
+    if (!hostname || net.isIP(hostname) !== 0) {
+        return Promise.resolve();
+    }
+
+    return new Promise((resolve, reject) => {
+        baseLookup(hostname, { all: true }, (err, address) => {
+            if (err) {
+                if (err instanceof SsrfBlockedError) {
+                    reject(err);
+                    return;
+                }
+                // Ignore local lookup failures (e.g. ENOTFOUND on split-horizon proxy DNS or mocked hosts)
+                resolve();
+                return;
+            }
+            if (Array.isArray(address)) {
+                for (const entry of address) {
+                    if (isPrivateIP(entry.address)) {
+                        reject(new SsrfBlockedError(`Blocked request to "${hostname}" resolved to private/internal IP "${entry.address}"`));
+                        return;
+                    }
+                }
+                resolve();
+                return;
+            }
+            if (isPrivateIP(address)) {
+                reject(new SsrfBlockedError(`Blocked request to "${hostname}" resolved to private/internal IP "${address}"`));
+                return;
+            }
+            resolve();
+        });
+    });
 }
