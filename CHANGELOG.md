@@ -5,7 +5,11 @@ Unreleased (security hardening)
 - Add `blockPrivateIPs` (SSRF protection: private/loopback/link-local/metadata IPs, DNS results, redirects, HTTP/1 and HTTP/2).
 - Add `allowUnresolvableProxyTargets`; with a `proxy`, hostnames that cannot be resolved locally are now blocked by default.
 - Redact credentials in proxy debug logs; `queueSize` now returns the real queue length.
-- Add the local Workbench web app (`npm run web`) with CSRF token, Host/Origin checks, CSP and security headers, Basic Auth lockout, crawl concurrency limit and CSV formula escaping.
+- Workbench: respects `robots.txt` by default (including `Crawl-delay`), identifies as `NodeCrawlerWorkbench/1.0`, defaults to a 500 ms delay between requests, really cancels crawls, treats `www` and bare domains as one site and follows a redirected start page.
+- Workbench: SEO audit (issues column and clickable issue chips for titles, descriptions, H1s, thin content, `alt` text, `noindex`, canonicals, redirects and errors), extra columns (lengths, word count, canonical, robots directives, inlinks, redirect target), sortable columns with a column picker, remembered settings, and keyboard shortcuts. The server now sends inlink counts at the end of a spider crawl.
+- Workbench: the 500-page / 100-URL caps are now 10,000 pages / 5,000 URLs by default (`MAX_PAGES`, `MAX_LIST_URLS`; hard ceilings 50,000 / 20,000). The results table is virtualized (only visible rows are drawn) and redraws are throttled while a crawl runs. The form shows a minimum crawl time and warns about fast, very large crawls. Fixed finished requests staying in memory for the whole crawl.
+- Tests: the HTTP/2 tests now run against a local HTTP/2 server instead of the public nghttp2.org, so they work offline and no longer fail when that site is down.
+- Add the local Workbench web app (`npm run app`) with CSRF token, Host/Origin checks, CSP and security headers, Basic Auth lockout, crawl concurrency limit and CSV formula escaping.
 
 2.0.3
 - Add support for legacy code written using crawler v1.

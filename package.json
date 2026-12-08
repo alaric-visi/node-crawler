@@ -1,8 +1,8 @@
 {
-    "name": "node-crawler-workbench",
+    "name": "node-crawler-fork",
     "version": "2.1.1",
     "private": true,
-    "description": "Domain spider & crawl workbench web app (spreadsheet UI for Titles, H1s, Meta Descriptions & CSS elements) built on a security-hardened fork of node-crawler.",
+    "description": "Security-hardened fork of node-crawler (library in src/) plus the Crawl Workbench app (app/): a local domain spider with a spreadsheet UI.",
     "repository": {
         "type": "git",
         "url": "https://github.com/alaric-visi/node-crawler.git"
@@ -18,7 +18,7 @@
         "prepublishOnly": "npm run build",
         "test": "NODE_ENV=test ava",
         "cover": "NODE_ENV=test c8 ava",
-        "web": "node web/server.mjs"
+        "app": "node app/server.mjs"
     },
     "engines": {
         "node": ">=22"

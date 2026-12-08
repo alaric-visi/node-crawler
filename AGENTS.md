@@ -2,6 +2,13 @@
 
 This file provides guidance to the AI agent when working with code in this repository.
 
+## Repository layout
+
+- Library: `src/` (TypeScript), `test/`, `skills/`, built to `dist/`. This is the upstream `crawler` package plus security changes.
+- App: `app/` is the Crawl Workbench (plain ESM + browser JS, no build step). It imports the library from `../dist/index.js`, so build the library first. Run it with `npm run app`.
+- Keep the two separate: the library must not import anything from `app/`.
+- App tests live in `test/webSecurity.js` and `test/csvExport.js` (they import from `../app/`).
+
 ## Build & Test
 
 Tests run against compiled output in `dist/`, not source. Always build before testing:

@@ -17,7 +17,7 @@ const options = [
         },
     },
     {
-        files: ["web/public/**/*.js"],
+        files: ["app/public/**/*.js"],
         languageOptions: {
             globals: { ...globals.browser },
             ecmaVersion: 2020,

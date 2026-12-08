@@ -1,5 +1,5 @@
 import test from "ava";
-import { csvEscape, buildResultsCsv } from "../web/public/csv.js";
+import { csvEscape, buildResultsCsv } from "../app/public/csv.js";
 
 test("prefixes dangerous formula-triggering characters with a single quote", t => {
     t.is(csvEscape("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
@@ -43,4 +43,45 @@ test("buildResultsCsv neutralizes formula payloads across crawled fields", t => 
     t.true(lines[1].includes("'+cmd|' /C calc'!A0"));
     t.true(lines[1].includes("'-1+1"));
     t.true(lines[1].includes("'@SUM(A1:A2)"));
+});
+
+test("buildResultsCsv includes the SEO columns and issue labels", t => {
+    const csv = buildResultsCsv([
+        {
+            url: "https://example.com/a",
+            finalUrl: "",
+            depth: 1,
+            discoveredFrom: "https://example.com/",
+            ok: true,
+            statusCode: 200,
+            title: "Hello",
+            h1: "One",
+            h1s: ["One", "Two"],
+            metaDescription: "A description",
+            canonical: "https://example.com/other",
+            robotsMeta: "noindex",
+            xRobotsTag: "",
+            wordCount: 42,
+            imgNoAlt: 3,
+            inlinks: 5,
+            matches: [],
+            bytes: 10,
+            durationMs: 1,
+        },
+    ], [["Missing H1", "Thin content"]]);
+
+    const [header, row] = csv.split("\n");
+    const cols = header.split(",");
+    for (const name of ["titleLength", "h1Count", "metaDescriptionLength", "canonical", "metaRobots", "wordCount", "imagesWithoutAlt", "inlinks", "issues"]) {
+        t.true(cols.includes(name), `missing column ${name}`);
+    }
+    t.true(row.includes(",Missing H1; Thin content,"));
+    t.true(row.includes(",noindex,"));
+    t.true(row.includes(",2,A description,13,"));
+});
+
+test("buildResultsCsv neutralizes formula payloads in canonical and issue columns", t => {
+    const csv = buildResultsCsv([{ url: "https://e.test/", ok: true, canonical: "=HYPERLINK(\"x\")" }], [["=bad"]]);
+    t.true(csv.includes("\"'=HYPERLINK(\"\"x\"\")\""));
+    t.true(csv.includes("'=bad"));
 });

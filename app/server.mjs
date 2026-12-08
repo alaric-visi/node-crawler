@@ -5,14 +5,24 @@ import net from "net";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import Crawler from "../dist/index.js";
+import { checkUrlAgainstPolicy, fetchRobotsPolicy, productToken } from "./robots.js";
+import { isSameSite, stripWww, visitedKey } from "./scope.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, "public");
 
-const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
-const MAX_URLS = 100;
-const MAX_SPIDER_PAGES = 500;
+const MIN_BODY_BYTES = 1024 * 1024; // 1 MB, grown for large URL lists (see createWorkbenchServer)
+const BODY_BYTES_PER_LIST_URL = 512;
+// Crawl size limits. The defaults can be changed with MAX_PAGES and MAX_LIST_URLS (or the matching
+// config options); the hard ceilings keep the browser, which holds every result, from running out of memory.
+const DEFAULT_MAX_SPIDER_PAGES = 10000;
+const HARD_MAX_SPIDER_PAGES = 50000;
+const DEFAULT_MAX_LIST_URLS = 5000;
+const HARD_MAX_LIST_URLS = 20000;
+const DEFAULT_RATE_LIMIT_MS = 500;
+const MAX_CRAWL_DELAY_MS = 10000;
+const DEFAULT_USER_AGENT = "NodeCrawlerWorkbench/1.0 (+https://github.com/alaric-visi/node-crawler)";
 
 const SKIP_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|pdf|zip|tar|gz|tgz|rar|7z|mp4|webm|mp3|wav|ogg|woff2?|ttf|eot|css|mjs|cjs|js|json|xml)$/i;
 
@@ -22,6 +32,7 @@ const STATIC_FILES = new Map([
     ["/styles.css", { file: "styles.css", type: "text/css; charset=utf-8", isHtml: false }],
     ["/app.js", { file: "app.js", type: "application/javascript; charset=utf-8", isHtml: false }],
     ["/csv.js", { file: "csv.js", type: "application/javascript; charset=utf-8", isHtml: false }],
+    ["/issues.js", { file: "issues.js", type: "application/javascript; charset=utf-8", isHtml: false }],
 ]);
 
 const SECURITY_HEADERS = {
@@ -41,13 +52,13 @@ function sendJson(res, statusCode, payload) {
     res.end(body);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MIN_BODY_BYTES) {
     return new Promise((resolve, reject) => {
         let size = 0;
         const chunks = [];
         req.on("data", chunk => {
             size += chunk.length;
-            if (size > MAX_BODY_BYTES) {
+            if (size > maxBytes) {
                 reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
                 req.destroy();
                 return;
@@ -206,16 +217,7 @@ function normalizeUrl(rawUrl, ignoreQuery) {
     return parsed.toString();
 }
 
-function isSameDomain(candidateHostname, rootHostname, includeSubdomains) {
-    const cand = candidateHostname.toLowerCase();
-    const root = rootHostname.toLowerCase();
-    if (cand === root) return true;
-    if (!includeSubdomains) return false;
-    const base = root.startsWith("www.") ? root.slice(4) : root;
-    return cand === base || cand.endsWith(`.${base}`);
-}
-
-function extractSameDomainLinks($, baseUrl, rootHostname, includeSubdomains, ignoreQuery) {
+function extractSameDomainLinks($, baseUrl, roots, includeSubdomains, ignoreQuery) {
     const found = [];
     const seenOnPage = new Set();
 
@@ -233,7 +235,7 @@ function extractSameDomainLinks($, baseUrl, rootHostname, includeSubdomains, ign
             return;
         }
         if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return;
-        if (!isSameDomain(resolved.hostname, rootHostname, includeSubdomains)) return;
+        if (!isSameSite(resolved.hostname, roots, includeSubdomains)) return;
         if (SKIP_EXTENSIONS.test(resolved.pathname)) return;
 
         const normalized = normalizeUrl(resolved.toString(), ignoreQuery);
@@ -245,7 +247,7 @@ function extractSameDomainLinks($, baseUrl, rootHostname, includeSubdomains, ign
     return found;
 }
 
-function extractPageDetails(response, selector) {
+function extractPageDetails(response, selector, pageUrl) {
     const $ = response.$;
     const bytes = Buffer.isBuffer(response.body)
         ? response.body.length
@@ -258,6 +260,11 @@ function extractPageDetails(response, selector) {
     let metaDescription = "";
     let matches = [];
     let selectorError = null;
+    let canonical = "";
+    let robotsMeta = "";
+    let wordCount = 0;
+    let imgCount = 0;
+    let imgNoAlt = 0;
 
     if (typeof $ === "function") {
         title = $("title").first().text().replace(/\s+/g, " ").trim();
@@ -273,6 +280,33 @@ function extractPageDetails(response, selector) {
             if (name === "description") {
                 metaDescription = ($(el).attr("content") || "").replace(/\s+/g, " ").trim();
             }
+        });
+
+        $("link[rel]").each((_idx, el) => {
+            if (canonical) return;
+            const rel = ($(el).attr("rel") || "").toLowerCase().split(/\s+/);
+            const href = ($(el).attr("href") || "").trim();
+            if (!rel.includes("canonical") || !href) return;
+            try {
+                canonical = new URL(href, response.url || pageUrl).toString();
+            } catch {
+                canonical = href;
+            }
+        });
+
+        $("meta[name]").each((_idx, el) => {
+            if (robotsMeta) return;
+            if (($(el).attr("name") || "").trim().toLowerCase() === "robots") {
+                robotsMeta = ($(el).attr("content") || "").replace(/\s+/g, " ").trim().toLowerCase();
+            }
+        });
+
+        const bodyText = $("body").clone().find("script, style, noscript, template").remove().end().text();
+        wordCount = bodyText.split(/\s+/).filter(Boolean).length;
+
+        $("img").each((_idx, el) => {
+            imgCount += 1;
+            if ($(el).attr("alt") === undefined) imgNoAlt += 1;
         });
 
         if (selector) {
@@ -305,7 +339,22 @@ function extractPageDetails(response, selector) {
         bytes,
         contentType: String(response.headers?.["content-type"] || ""),
         headers: response.headers || {},
+        canonical,
+        robotsMeta,
+        xRobotsTag: String(response.headers?.["x-robots-tag"] || "").toLowerCase(),
+        wordCount,
+        imgCount,
+        imgNoAlt,
     };
+}
+
+function shortErrorMessage(error) {
+    const status = error?.response?.statusCode;
+    if (status) {
+        const text = error.response.statusMessage ? ` ${error.response.statusMessage}` : "";
+        return `HTTP ${status}${text}`;
+    }
+    return error?.message || String(error);
 }
 
 function makeErrorItem(index, url, depth, discoveredFrom, error, response, durationMs) {
@@ -315,8 +364,8 @@ function makeErrorItem(index, url, depth, discoveredFrom, error, response, durat
         depth,
         discoveredFrom,
         ok: false,
-        statusCode: response?.statusCode ?? null,
-        error: error.message || String(error),
+        statusCode: response?.statusCode ?? error?.response?.statusCode ?? null,
+        error: shortErrorMessage(error),
         errorCode: error.code || null,
         durationMs,
         title: "",
@@ -326,7 +375,16 @@ function makeErrorItem(index, url, depth, discoveredFrom, error, response, durat
         contentType: "",
         bytes: 0,
         matches: [],
-        headers: {},
+        headers: error?.response?.headers || {},
+        canonical: "",
+        robotsMeta: "",
+        xRobotsTag: "",
+        wordCount: 0,
+        imgCount: 0,
+        imgNoAlt: 0,
+        finalUrl: "",
+        redirectCount: 0,
+        inlinks: null,
     };
 }
 
@@ -349,6 +407,15 @@ function makeSuccessItem(index, url, depth, discoveredFrom, response, details, d
         bytes: details.bytes,
         matches: details.matches,
         headers: details.headers,
+        canonical: details.canonical,
+        robotsMeta: details.robotsMeta,
+        xRobotsTag: details.xRobotsTag,
+        wordCount: details.wordCount,
+        imgCount: details.imgCount,
+        imgNoAlt: details.imgNoAlt,
+        finalUrl: response.url && response.url !== url ? response.url : "",
+        redirectCount: Array.isArray(response.redirectUrls) ? response.redirectUrls.length : 0,
+        inlinks: null,
     };
 }
 
@@ -367,6 +434,13 @@ export function createWorkbenchServer(config = {}) {
     const maxConcurrentCrawls = Math.max(1, Math.trunc(Number(
         config.maxConcurrentCrawls !== undefined ? config.maxConcurrentCrawls : (process.env.MAX_CONCURRENT_CRAWLS || 3)
     )) || 3);
+    const limitFrom = (configured, fromEnv, fallback, ceiling) => {
+        const value = Math.trunc(Number(configured !== undefined ? configured : fromEnv));
+        return Number.isFinite(value) && value >= 1 ? Math.min(value, ceiling) : fallback;
+    };
+    const maxSpiderPages = limitFrom(config.maxSpiderPages, process.env.MAX_PAGES, DEFAULT_MAX_SPIDER_PAGES, HARD_MAX_SPIDER_PAGES);
+    const maxListUrls = limitFrom(config.maxListUrls, process.env.MAX_LIST_URLS, DEFAULT_MAX_LIST_URLS, HARD_MAX_LIST_URLS);
+    const maxBodyBytes = Math.max(MIN_BODY_BYTES, maxListUrls * BODY_BYTES_PER_LIST_URL);
     const AUTH_MAX_FAILURES = 5;
     const AUTH_LOCKOUT_MS = 60 * 1000;
     const authFailures = new Map(); // remote address -> { count, lockedUntil }
@@ -437,7 +511,7 @@ export function createWorkbenchServer(config = {}) {
 
         let payload;
         try {
-            payload = await readJsonBody(req);
+            payload = await readJsonBody(req, maxBodyBytes);
         } catch (err) {
             sendJson(res, err.statusCode || 400, { error: err.message });
             return;
@@ -455,7 +529,8 @@ export function createWorkbenchServer(config = {}) {
         const blockPrivateIPs = allowUnsafeOverrides ? payload.blockPrivateIPs !== false : true;
         const rejectUnauthorized = allowUnsafeOverrides ? payload.rejectUnauthorized !== false : true;
         const maxConnections = clampNumber(payload.maxConnections, 5, 1, 20);
-        const rateLimit = clampNumber(payload.rateLimit, 0, 0, 10000);
+        const rateLimit = clampNumber(payload.rateLimit, DEFAULT_RATE_LIMIT_MS, 0, 10000);
+        const respectRobots = payload.respectRobots !== false;
         const timeout = clampNumber(payload.timeout, 15000, 1000, 60000);
         const retries = clampNumber(payload.retries, 1, 0, 3);
         const http2 = payload.http2 === true;
@@ -490,7 +565,7 @@ export function createWorkbenchServer(config = {}) {
             }
             ignoreQuery = payload.ignoreQuery !== false;
             includeSubdomains = payload.includeSubdomains === true;
-            maxPages = clampNumber(payload.maxPages, 25, 1, MAX_SPIDER_PAGES);
+            maxPages = clampNumber(payload.maxPages, 25, 1, maxSpiderPages);
             maxDepth = clampNumber(payload.maxDepth, 3, 0, 10);
             spiderStartUrl = normalizeUrl(parsedStart.toString(), ignoreQuery);
             rootHostname = parsedStart.hostname;
@@ -506,8 +581,8 @@ export function createWorkbenchServer(config = {}) {
                 sendJson(res, 400, { error: "Please provide at least one URL." });
                 return;
             }
-            if (listUrls.length > MAX_URLS) {
-                sendJson(res, 400, { error: `Too many URLs (maximum ${MAX_URLS} per crawl).` });
+            if (listUrls.length > maxListUrls) {
+                sendJson(res, 400, { error: `Too many URLs (maximum ${maxListUrls} per crawl).` });
                 return;
             }
         }
@@ -530,10 +605,8 @@ export function createWorkbenchServer(config = {}) {
         let enqueued = 0;
         let aborted = false;
 
-        req.on("close", () => {
-            aborted = true;
-        });
-
+        const userAgentString = userAgent || DEFAULT_USER_AGENT;
+        const uaToken = productToken(userAgentString);
         const crawlerOptions = {
             maxConnections,
             rateLimit,
@@ -545,16 +618,70 @@ export function createWorkbenchServer(config = {}) {
             blockPrivateIPs,
             rejectUnauthorized,
             silence: true,
+            userAgents: userAgentString,
         };
-        if (userAgent) {
-            crawlerOptions.userAgents = userAgent;
-        }
 
         const crawler = new Crawler(crawlerOptions);
+        const abortController = new AbortController();
+        const trackedTasks = new Set();
+        crawler.on("schedule", taskOptions => trackedTasks.add(taskOptions));
+
+        // Cancel for real: when the client goes away, stop in-flight requests and make queued
+        // ones fail immediately without retrying.
+        res.on("close", () => {
+            if (res.writableFinished) return;
+            aborted = true;
+            for (const taskOptions of trackedTasks) taskOptions.retries = 0;
+            abortController.abort();
+        });
+
+        // robots.txt: one policy per origin, fetched lazily with the same safety settings.
+        const robotsClient = respectRobots
+            ? new Crawler({
+                maxConnections: 1,
+                rateLimit: 0,
+                retries: 0,
+                timeout: Math.min(timeout, 10000),
+                jQuery: false,
+                http2: false,
+                blockPrivateIPs,
+                rejectUnauthorized,
+                silence: true,
+                userAgents: userAgentString,
+            })
+            : null;
+        const robotsPolicies = new Map();
+        let currentDelayMs = rateLimit;
+
+        const applyCrawlDelay = seconds => {
+            const ms = Math.min(Math.max(Math.round(seconds * 1000), 0), MAX_CRAWL_DELAY_MS);
+            if (ms > currentDelayMs) {
+                currentDelayMs = ms;
+                crawler.setLimiter(0, "rateLimit", ms);
+            }
+        };
+
+        const checkRobots = async pageUrl => {
+            if (!robotsClient) return { allowed: true };
+            const origin = new URL(pageUrl).origin;
+            if (!robotsPolicies.has(origin)) {
+                robotsPolicies.set(origin, fetchRobotsPolicy(robotsClient, origin, { signal: abortController.signal }));
+            }
+            const verdict = checkUrlAgainstPolicy(await robotsPolicies.get(origin), uaToken, pageUrl);
+            if (verdict.crawlDelay) applyCrawlDelay(verdict.crawlDelay);
+            return verdict;
+        };
+
+        let pendingChecks = 0;
         let finished = false;
         const finish = () => {
             if (finished) return;
             finished = true;
+            if (mode === "spider" && !aborted) {
+                const counts = {};
+                for (const [key, rowUrl] of rowUrlByKey) counts[rowUrl] = inlinkCounts.get(key) || 0;
+                writeEvent({ type: "inlinks", counts });
+            }
             writeEvent({
                 type: "done",
                 mode,
@@ -564,123 +691,135 @@ export function createWorkbenchServer(config = {}) {
             });
             if (!res.writableEnded) res.end();
         };
+        // "Done" means nothing is queued, in flight, or still waiting on a robots.txt check.
+        const maybeFinish = () => {
+            if (finished || pendingChecks > 0 || crawler.queueSize > 0) return;
+            finish();
+        };
+        crawler.on("drain", maybeFinish);
 
-        crawler.on("drain", finish);
+        const writeResult = item => {
+            completed += 1;
+            writeEvent({
+                type: "result",
+                completed,
+                total: enqueued,
+                queueSize: Math.max(crawler.queueSize - 1, 0),
+                item,
+            });
+        };
 
-        if (mode === "spider") {
-            const visited = new Set();
-            writeEvent({ type: "start", mode: "spider", total: 1, maxPages, maxDepth });
+        const spiderRoots = new Set(rootHostname ? [stripWww(rootHostname)] : []);
+        const visited = new Set();
+        const rowUrlByKey = new Map(); // visitedKey -> the URL of the row it belongs to
+        const inlinkCounts = new Map(); // visitedKey -> number of distinct pages linking to it
 
-            const enqueuePage = (pageUrl, depth, discoveredFrom) => {
-                if (aborted || visited.has(pageUrl) || enqueued >= maxPages) return false;
-                visited.add(pageUrl);
-                const index = enqueued;
-                enqueued += 1;
-                const taskStart = Date.now();
-
-                crawler.add({
-                    url: pageUrl,
-                    callback: (error, response, done) => {
-                        completed += 1;
-                        const durationMs = Date.now() - taskStart;
-
-                        if (!aborted) {
-                            if (error) {
-                                writeEvent({
-                                    type: "result",
-                                    completed,
-                                    total: enqueued,
-                                    queueSize: Math.max(crawler.queueSize - 1, 0),
-                                    item: makeErrorItem(index, pageUrl, depth, discoveredFrom, error, response, durationMs),
-                                });
-                            } else {
-                                const details = extractPageDetails(response, selector);
-                                const finalUrl = response.url || pageUrl;
-
-                                // Follow same-domain links internally without returning raw link lists.
-                                if (typeof details.$ === "function" && depth < maxDepth) {
-                                    const links = extractSameDomainLinks(
-                                        details.$,
-                                        finalUrl,
-                                        rootHostname,
-                                        includeSubdomains,
-                                        ignoreQuery
-                                    );
-                                    for (const link of links) {
-                                        if (enqueued >= maxPages) break;
-                                        enqueuePage(link, depth + 1, pageUrl);
+        // Checks robots.txt, then queues the request. `index` is fixed by the caller so rows keep their order.
+        const scheduleTask = (pageUrl, index, depth, discoveredFrom) => {
+            pendingChecks += 1;
+            checkRobots(pageUrl)
+                .then(verdict => {
+                    if (aborted) return;
+                    if (!verdict.allowed) {
+                        const reason = verdict.reason || "Blocked by robots.txt";
+                        writeResult(makeErrorItem(index, pageUrl, depth, discoveredFrom, Object.assign(new Error(reason), { code: "ROBOTS" }), null, 0));
+                        return;
+                    }
+                    const taskStart = Date.now();
+                    crawler.add({
+                        url: pageUrl,
+                        signal: abortController.signal,
+                        callback: (error, response, done) => {
+                            const durationMs = Date.now() - taskStart;
+                            // Forget the task once it has finished, so a long crawl does not keep every request in memory.
+                            if (response && response.options) trackedTasks.delete(response.options);
+                            try {
+                                if (aborted) return;
+                                if (error) {
+                                    writeResult(makeErrorItem(index, pageUrl, depth, discoveredFrom, error, response, durationMs));
+                                    return;
+                                }
+                                const details = extractPageDetails(response, selector, pageUrl);
+                                if (mode === "spider") {
+                                    const finalUrl = response.url || pageUrl;
+                                    if (depth === 0) {
+                                        // The start page may redirect (example.com -> www.example.com): accept the final host too.
+                                        try {
+                                            spiderRoots.add(stripWww(new URL(finalUrl).hostname));
+                                        } catch { /* keep the original root */ }
+                                    }
+                                    try {
+                                        visited.add(visitedKey(finalUrl));
+                                    } catch { /* ignore unparsable final URL */ }
+                                    if (typeof details.$ === "function" && depth < maxDepth) {
+                                        const links = extractSameDomainLinks(details.$, finalUrl, spiderRoots, includeSubdomains, ignoreQuery);
+                                        const ownKey = visitedKey(pageUrl);
+                                        for (const link of links) {
+                                            const linkKey = visitedKey(link);
+                                            if (linkKey !== ownKey) inlinkCounts.set(linkKey, (inlinkCounts.get(linkKey) || 0) + 1);
+                                        }
+                                        for (const link of links) {
+                                            if (enqueued >= maxPages) break;
+                                            enqueuePage(link, depth + 1, pageUrl);
+                                        }
                                     }
                                 }
-
-                                writeEvent({
-                                    type: "result",
-                                    completed,
-                                    total: enqueued,
-                                    queueSize: Math.max(crawler.queueSize - 1, 0),
-                                    item: makeSuccessItem(index, pageUrl, depth, discoveredFrom, response, details, durationMs),
-                                });
+                                writeResult(makeSuccessItem(index, pageUrl, depth, discoveredFrom, response, details, durationMs));
+                            } finally {
+                                done();
                             }
-                        }
-
-                        done();
-                    },
+                        },
+                    });
+                })
+                .catch(err => {
+                    if (!aborted) writeResult(makeErrorItem(index, pageUrl, depth, discoveredFrom, err, null, 0));
+                })
+                .finally(() => {
+                    pendingChecks -= 1;
+                    maybeFinish();
                 });
-                return true;
-            };
+        };
 
+        const enqueuePage = (pageUrl, depth, discoveredFrom) => {
+            let key;
+            try {
+                key = visitedKey(pageUrl);
+            } catch {
+                return false;
+            }
+            if (aborted || visited.has(key) || enqueued >= maxPages) return false;
+            visited.add(key);
+            rowUrlByKey.set(key, pageUrl);
+            const index = enqueued;
+            enqueued += 1;
+            scheduleTask(pageUrl, index, depth, discoveredFrom);
+            return true;
+        };
+
+        if (mode === "spider") {
+            writeEvent({ type: "start", mode: "spider", total: 1, maxPages, maxDepth });
             enqueuePage(spiderStartUrl, 0, null);
         } else {
             enqueued = listUrls.length;
             writeEvent({ type: "start", mode: "list", total: listUrls.length });
-
             listUrls.forEach((url, index) => {
-                const taskStart = Date.now();
-                crawler.add({
-                    url,
-                    callback: (error, response, done) => {
-                        completed += 1;
-                        const durationMs = Date.now() - taskStart;
-
-                        if (!aborted) {
-                            const item = error
-                                ? makeErrorItem(index, url, 0, null, error, response, durationMs)
-                                : makeSuccessItem(index, url, 0, null, response, extractPageDetails(response, selector), durationMs);
-
-                            writeEvent({
-                                type: "result",
-                                completed,
-                                total: listUrls.length,
-                                queueSize: Math.max(crawler.queueSize - 1, 0),
-                                item,
-                            });
-                        }
-
-                        done();
-                    },
-                });
-            });
-
-            setImmediate(() => {
-                if (crawler.queueSize === 0 && completed === 0) {
-                    writeEvent({
-                        type: "result",
-                        completed: listUrls.length,
-                        total: listUrls.length,
-                        queueSize: 0,
-                        item: makeErrorItem(
-                            0,
-                            listUrls[0],
-                            0,
-                            null,
-                            Object.assign(new Error("No valid URLs were scheduled. Make sure URLs include http:// or https://."), { code: "ERR_INVALID_URL" }),
-                            null,
-                            Date.now() - startedAt
-                        ),
-                    });
-                    finish();
+                let valid = false;
+                try {
+                    const parsed = new URL(url);
+                    valid = parsed.protocol === "http:" || parsed.protocol === "https:";
+                } catch { /* invalid */ }
+                if (!valid) {
+                    writeResult(makeErrorItem(
+                        index, url, 0, null,
+                        Object.assign(new Error("Invalid URL. Make sure it starts with http:// or https://."), { code: "ERR_INVALID_URL" }),
+                        null, 0
+                    ));
+                    return;
                 }
+                scheduleTask(url, index, 0, null);
             });
         }
+        maybeFinish();
     }
 
     const server = http.createServer((req, res) => {
@@ -738,6 +877,12 @@ export function createWorkbenchServer(config = {}) {
             return;
         }
 
+        if (req.method === "GET" && reqUrl.pathname === "/favicon.ico") {
+            res.writeHead(204);
+            res.end();
+            return;
+        }
+
         if (req.method === "POST" && reqUrl.pathname === "/api/crawl") {
             handleCrawl(req, res).catch(err => {
                 if (!res.headersSent) {
@@ -761,7 +906,9 @@ export function createWorkbenchServer(config = {}) {
                     const rendered = content
                         .toString("utf8")
                         .replace("__CRAWLER_TOKEN__", sessionToken)
-                        .replace("__ALLOW_UNSAFE__", String(allowUnsafeOverrides));
+                        .replace("__ALLOW_UNSAFE__", String(allowUnsafeOverrides))
+                        .replace("__MAX_PAGES__", String(maxSpiderPages))
+                        .replace("__MAX_URLS__", String(maxListUrls));
                     const body = Buffer.from(rendered, "utf8");
                     res.writeHead(200, {
                         "Content-Type": entry.type,

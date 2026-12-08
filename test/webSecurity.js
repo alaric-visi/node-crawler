@@ -1,6 +1,6 @@
 import test from "ava";
 import http from "http";
-import { createWorkbenchServer } from "../web/server.mjs";
+import { createWorkbenchServer } from "../app/server.mjs";
 
 function request(port, { method = "GET", path = "/", headers = {}, body = null } = {}) {
     return new Promise((resolve, reject) => {
@@ -347,4 +347,29 @@ test("limits simultaneous crawls (429) and frees the slot when the client discon
 
     for (const s of sockets) s.destroy();
     await new Promise(resolve => hang.close(resolve));
+});
+
+test("serves every module that the front-end script imports", async t => {
+    await withServer({}, async ({ port }) => {
+        const app = await request(port, { path: "/app.js" });
+        const imports = [...app.body.matchAll(/from\s+"\.\/([\w.-]+)"/g)].map(m => `/${m[1]}`);
+        t.true(imports.length >= 2);
+        for (const path of imports) {
+            const res = await request(port, { path });
+            t.is(res.statusCode, 200, `${path} should be served`);
+            t.regex(String(res.headers["content-type"]), /javascript/);
+        }
+    });
+});
+
+test("tells the page which crawl limits apply", async t => {
+    await withServer({ maxSpiderPages: 1234, maxListUrls: 56 }, async ({ port }) => {
+        const res = await request(port, { path: "/" });
+        t.regex(res.body, /name="crawler-max-pages" content="1234"/);
+        t.regex(res.body, /name="crawler-max-urls" content="56"/);
+    });
+    await withServer({ maxSpiderPages: 10_000_000 }, async ({ port }) => {
+        const res = await request(port, { path: "/" });
+        t.regex(res.body, /name="crawler-max-pages" content="50000"/, "the hard ceiling applies");
+    });
 });

@@ -8,6 +8,7 @@ export function csvEscape(val) {
 
 export const CSV_HEADERS = [
     "url",
+    "redirectsTo",
     "depth",
     "discoveredFrom",
     "ok",
@@ -15,17 +16,32 @@ export const CSV_HEADERS = [
     "errorCode",
     "error",
     "title",
+    "titleLength",
     "h1",
+    "h1Count",
     "metaDescription",
+    "metaDescriptionLength",
+    "canonical",
+    "metaRobots",
+    "xRobotsTag",
+    "wordCount",
+    "imagesWithoutAlt",
+    "inlinks",
+    "issues",
     "cssMatchesCount",
     "cssMatches",
     "bytes",
     "durationMs",
 ];
 
-export function buildResultsCsv(results) {
-    const rows = results.map(r => [
+/**
+ * @param {Array<object>} results crawl result items
+ * @param {string[][]} [issueLabels] human-readable issue names for each result (same order as results)
+ */
+export function buildResultsCsv(results, issueLabels = []) {
+    const rows = results.map((r, i) => [
         r.url,
+        r.finalUrl ?? "",
         r.depth ?? 0,
         r.discoveredFrom ?? "",
         r.ok,
@@ -33,8 +49,18 @@ export function buildResultsCsv(results) {
         r.errorCode ?? "",
         r.error ?? "",
         r.title ?? "",
+        r.title ? r.title.length : 0,
         r.h1 ?? "",
+        r.h1s?.length ?? (r.h1 ? 1 : 0),
         r.metaDescription ?? "",
+        r.metaDescription ? r.metaDescription.length : 0,
+        r.canonical ?? "",
+        r.robotsMeta ?? "",
+        r.xRobotsTag ?? "",
+        r.wordCount ?? 0,
+        r.imgNoAlt ?? 0,
+        r.inlinks ?? "",
+        (issueLabels[i] || []).join("; "),
         r.matches?.length ?? 0,
         (r.matches || []).join(" | "),
         r.bytes ?? 0,

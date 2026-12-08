@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="crawler-token" content="__CRAWLER_TOKEN__" />
     <meta name="crawler-allow-unsafe" content="__ALLOW_UNSAFE__" />
-    <title>Node Crawler — Domain Spider</title>
+    <meta name="crawler-max-pages" content="__MAX_PAGES__" />
+    <meta name="crawler-max-urls" content="__MAX_URLS__" />
+    <title>Crawl Workbench</title>
     <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -17,8 +19,8 @@
             <div class="brand">
                 <span class="brand-dot" aria-hidden="true"></span>
                 <div>
-                    <h1>Node Crawler Spider</h1>
-                    <p class="subtitle">Domain spider for Titles, H1s, Meta Descriptions &amp; CSS elements</p>
+                    <h1>Crawl Workbench</h1>
+                    <p class="subtitle">Spider a site and audit titles, headings, descriptions and more</p>
                 </div>
             </div>
         </div>
@@ -56,8 +58,8 @@
 
                     <div class="grid-2">
                         <div class="field">
-                            <label for="maxPages">Max pages <span class="hint">(1–500)</span></label>
-                            <input id="maxPages" name="maxPages" type="number" min="1" max="500" value="25" />
+                            <label for="maxPages">Max pages <span id="max-pages-hint" class="hint"></span></label>
+                            <input id="maxPages" name="maxPages" type="number" min="1" max="10000" value="25" />
                         </div>
                         <div class="field">
                             <label for="maxDepth">Max depth <span class="hint">(0–10)</span></label>
@@ -65,7 +67,9 @@
                         </div>
                     </div>
 
-                    <div class="toggles">
+                    <p id="time-estimate" class="estimate" aria-live="polite" hidden></p>
+
+                        <div class="toggles">
                         <label class="toggle">
                             <input id="includeSubdomains" name="includeSubdomains" type="checkbox" />
                             <span>Include subdomains</span>
@@ -79,7 +83,7 @@
 
                 <div id="list-fields" hidden>
                     <div class="field-header">
-                        <label for="urls">Target URLs <span class="hint">(one per line, max 100)</span></label>
+                        <label for="urls">Target URLs <span id="max-urls-hint" class="hint">(one per line)</span></label>
                         <button type="button" id="btn-examples" class="btn-link">Load examples</button>
                     </div>
                     <textarea
@@ -101,49 +105,61 @@
                 </div>
 
                 <div class="toggles">
-                    <label class="toggle" title="Locked by server unless started with --allow-unsafe">
-                        <input id="blockPrivateIPs" name="blockPrivateIPs" type="checkbox" checked />
-                        <span>Block private IPs (SSRF) <span id="ssrf-lock-hint" class="hint"></span></span>
-                    </label>
-                    <label class="toggle" title="Locked by server unless started with --allow-unsafe">
-                        <input id="rejectUnauthorized" name="rejectUnauthorized" type="checkbox" checked />
-                        <span>Verify TLS certificates <span id="tls-lock-hint" class="hint"></span></span>
-                    </label>
-                    <label class="toggle">
-                        <input id="http2" name="http2" type="checkbox" />
-                        <span>Use HTTP/2</span>
+                    <label class="toggle" title="Fetch /robots.txt for each site and skip pages it disallows. Only turn this off for sites you own.">
+                        <input id="respectRobots" name="respectRobots" type="checkbox" checked />
+                        <span>Respect robots.txt <span class="hint">(turn off only for your own sites)</span></span>
                     </label>
                 </div>
 
-                <div class="grid-2">
-                    <div class="field">
-                        <label for="maxConnections">Max connections</label>
-                        <input id="maxConnections" name="maxConnections" type="number" min="1" max="20" value="5" />
+                <details id="advanced" class="advanced">
+                    <summary>Advanced settings</summary>
+                    <div class="toggles">
+                        <label class="toggle" title="Locked by server unless started with --allow-unsafe">
+                            <input id="blockPrivateIPs" name="blockPrivateIPs" type="checkbox" checked />
+                            <span>Block private IPs (SSRF) <span id="ssrf-lock-hint" class="hint"></span></span>
+                        </label>
+                        <label class="toggle" title="Locked by server unless started with --allow-unsafe">
+                            <input id="rejectUnauthorized" name="rejectUnauthorized" type="checkbox" checked />
+                            <span>Verify TLS certificates <span id="tls-lock-hint" class="hint"></span></span>
+                        </label>
+                        <label class="toggle">
+                            <input id="http2" name="http2" type="checkbox" />
+                            <span>Use HTTP/2</span>
+                        </label>
                     </div>
-                    <div class="field">
-                        <label for="rateLimit">Rate limit (ms)</label>
-                        <input id="rateLimit" name="rateLimit" type="number" min="0" max="10000" step="100" value="0" />
-                    </div>
-                    <div class="field">
-                        <label for="timeout">Timeout (ms)</label>
-                        <input id="timeout" name="timeout" type="number" min="1000" max="60000" step="1000" value="15000" />
-                    </div>
-                    <div class="field">
-                        <label for="retries">Retries</label>
-                        <input id="retries" name="retries" type="number" min="0" max="3" value="1" />
-                    </div>
-                </div>
 
-                <div class="field">
-                    <label for="userAgent">Custom User-Agent <span class="hint">(optional)</span></label>
-                    <input id="userAgent" name="userAgent" type="text" placeholder="Leave blank for default Chrome UA" />
-                </div>
+                    <div class="grid-2">
+                        <div class="field">
+                            <label for="maxConnections">Max connections</label>
+                            <input id="maxConnections" name="maxConnections" type="number" min="1" max="20" value="5" />
+                        </div>
+                        <div class="field">
+                            <label for="rateLimit">Delay (ms)</label>
+                            <input id="rateLimit" name="rateLimit" type="number" min="0" max="10000" step="100" value="500" title="Delay between requests. Any value above 0 means one request at a time (Max connections is ignored)." />
+                        </div>
+                        <div class="field">
+                            <label for="timeout">Timeout (ms)</label>
+                            <input id="timeout" name="timeout" type="number" min="1000" max="60000" step="1000" value="15000" />
+                        </div>
+                        <div class="field">
+                            <label for="retries">Retries</label>
+                            <input id="retries" name="retries" type="number" min="0" max="3" value="1" />
+                        </div>
+                    </div>
 
-                <div class="actions">
-                    <button type="submit" id="btn-start" class="btn btn-primary">Start Crawl</button>
-                    <button type="button" id="btn-cancel" class="btn btn-danger" disabled>Cancel</button>
+                    <div class="field">
+                        <label for="userAgent">Custom User-Agent <span class="hint">(optional)</span></label>
+                        <input id="userAgent" name="userAgent" type="text" placeholder="Default: NodeCrawlerWorkbench/1.0 (+repo URL)" />
+                    </div>
+                </details>
+
+                <div class="form-footer">
+                    <div class="actions">
+                        <button type="submit" id="btn-start" class="btn btn-primary">Start Crawl</button>
+                        <button type="button" id="btn-cancel" class="btn btn-danger" disabled>Cancel</button>
+                    </div>
+                    <p id="form-error" class="form-error" role="alert" hidden></p>
                 </div>
-                <p id="form-error" class="form-error" role="alert" hidden></p>
             </form>
         </aside>
 
@@ -163,12 +179,31 @@
                         <span id="stat-fail" class="stat-value text-err">0</span>
                     </div>
                     <div class="stat">
+                        <span class="stat-label">With issues</span>
+                        <span id="stat-issues" class="stat-value text-warn">0</span>
+                    </div>
+                    <div class="stat" id="stat-skipped-wrap" hidden>
+                        <span class="stat-label">Skipped (robots)</span>
+                        <span id="stat-skipped" class="stat-value">0</span>
+                    </div>
+                    <div class="stat">
                         <span class="stat-label">Elapsed</span>
                         <span id="stat-elapsed" class="stat-value">—</span>
                     </div>
                 </div>
                 <div class="toolbar-controls">
-                    <input id="filter-input" class="filter-input" type="text" placeholder="Filter rows..." aria-label="Filter rows" />
+                    <span id="filter-count" class="filter-count" aria-live="polite"></span>
+                    <input id="filter-input" class="filter-input" type="text" placeholder="Filter rows...  ( / )" aria-label="Filter rows" />
+                    <select id="status-filter" class="filter-select" aria-label="Show rows">
+                        <option value="all">All rows</option>
+                        <option value="issues">With issues</option>
+                        <option value="clean">No issues</option>
+                        <option value="errors">Errors only</option>
+                    </select>
+                    <div class="menu-wrap">
+                        <button type="button" id="btn-columns" class="btn btn-secondary" aria-haspopup="true" aria-expanded="false">Columns</button>
+                        <div id="columns-menu" class="menu" role="menu" hidden></div>
+                    </div>
                     <label class="inline-toggle" title="Wrap long cell text across multiple lines">
                         <input id="toggle-wrap" type="checkbox" />
                         <span>Wrap</span>
@@ -183,33 +218,18 @@
                 <div id="progress-bar" class="progress-bar"></div>
             </div>
 
+            <div id="issues-bar" class="issues-bar" aria-label="Issues found" hidden></div>
+
             <div id="results-table-wrap" class="sheet-wrap">
+                <div id="empty-state" class="empty-state">
+                    <h2>No results yet</h2>
+                    <p>Enter a homepage URL and press <strong>Start Crawl</strong>. Pages appear here as they are crawled, with the problems found on each page.</p>
+                    <p class="hint">Only crawl sites you own or have permission to crawl.</p>
+                </div>
                 <table id="results-table" class="sheet-table">
-                    <colgroup id="sheet-colgroup">
-                        <col data-col="row" />
-                        <col data-col="status" />
-                        <col data-col="depth" />
-                        <col data-col="url" />
-                        <col data-col="title" />
-                        <col data-col="h1" />
-                        <col data-col="meta" />
-                        <col data-col="matches" />
-                        <col data-col="size" />
-                        <col data-col="time" />
-                    </colgroup>
+                    <colgroup id="sheet-colgroup"></colgroup>
                     <thead>
-                        <tr>
-                            <th data-col="row">#<span class="col-resizer" data-col="row"></span></th>
-                            <th data-col="status">Status<span class="col-resizer" data-col="status"></span></th>
-                            <th data-col="depth">Depth<span class="col-resizer" data-col="depth"></span></th>
-                            <th data-col="url">URL<span class="col-resizer" data-col="url"></span></th>
-                            <th data-col="title">Title<span class="col-resizer" data-col="title"></span></th>
-                            <th data-col="h1">H1<span class="col-resizer" data-col="h1"></span></th>
-                            <th data-col="meta">Meta Description<span class="col-resizer" data-col="meta"></span></th>
-                            <th data-col="matches">CSS Matches<span class="col-resizer" data-col="matches"></span></th>
-                            <th data-col="size">Size<span class="col-resizer" data-col="size"></span></th>
-                            <th data-col="time">Time<span class="col-resizer" data-col="time"></span></th>
-                        </tr>
+                        <tr id="head-row"></tr>
                     </thead>
                     <tbody id="results-tbody"></tbody>
                 </table>

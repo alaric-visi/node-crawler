@@ -1,18 +1,26 @@
-# Node Crawler Spider & Workbench
+# node-crawler: security-hardened fork + Crawl Workbench
 
-A local web application and security-hardened fork of [bda-research/node-crawler](https://github.com/bda-research/node-crawler) for spidering all pages on a domain and inspecting **Titles**, **H1s**, **Meta Descriptions**, and custom **CSS selector** matches in a spreadsheet-style interface.
+This repository is a fork of [bda-research/node-crawler](https://github.com/bda-research/node-crawler) and contains two separate things:
 
-## Web App Features
+| | Folder | What it is | Docs |
+|---|---|---|---|
+| **Library** | `src/`, `test/`, `skills/` | The `crawler` Node.js library (the upstream project), with the security changes listed below. | This README |
+| **App** | [`app/`](app/) | **Crawl Workbench**: a personal, local web app that spiders a domain and shows titles, H1s, meta descriptions and CSS-selector matches in a spreadsheet UI. It is built on the library. | [`app/README.md`](app/README.md) |
 
-- **Domain Spider & URL List modes**: Enter a homepage URL to recursively discover and crawl same-domain pages (with configurable max pages, max depth, subdomain inclusion, and query-string deduplication), or switch to URL List mode to crawl an explicit list.
-- **Spreadsheet UI**: Full-width grid with a collapsible left control panel, draggable column resize handles, live row filtering, text-wrap toggle, and a row inspector (**Page & CSS Data** and **Headers**).
-- **Automatic SEO & CSS extraction**: Pulls **Title**, **H1**, and **Meta Description** on every HTML page by default, plus any optional Cheerio CSS selector.
-- **Live streaming & export**: Real-time NDJSON progress, live `queueSize` counter, cancellation, and one-click **JSON** and **CSV** export (with formula-injection protection).
-- **Zero extra runtime dependencies**: Served directly by a built-in Node.js HTTP server (`web/server.mjs`) bound to `127.0.0.1` with strict CSP/framing headers, per-process CSRF token, `Host`/`Origin` validation, and locked security defaults.
+The library does not depend on the app. The app imports the library's compiled output (`dist/`), so build the library first.
 
-## Security
+```sh
+npm install
+npm run build   # builds the library into dist/
+npm run app     # starts the Crawl Workbench at http://127.0.0.1:3000
+npm test        # tests for both the library and the app
+```
 
-This fork hardens both the `Crawler` library and the local Workbench web server by default:
+Requires **Node.js >= 22**. The package is marked `"private": true` and is not published to npm. For the official library, use [`crawler` on npm](https://www.npmjs.com/package/crawler).
+
+## Changes from upstream (library)
+
+This fork hardens the `Crawler` library by default. These are the differences from upstream v2.1.1 that affect library users.
 
 ### Library Protections
 - **TLS certificate verification (`rejectUnauthorized: true`)**: Enabled by default on all HTTPS/HTTP2 requests. Set `rejectUnauthorized: false` only for local debugging with self-signed certificates.
@@ -21,40 +29,9 @@ This fork hardens both the `Crawler` library and the local Workbench web server 
 - **Proxy credential redaction**: Embedded `user:pass@` credentials in `proxy` and `proxies` URLs are stripped before debug logging.
 - **Clean dependency tree**: `package-lock.json` resolves exclusively from `https://registry.npmjs.org/` with patched runtime dependencies (`undici`).
 
-### Web App Protections (`web/server.mjs`)
-- **Cross-origin & DNS-rebinding defense**:
-  - Validates the `Host` header against the server's bound host/port on every request.
-  - Rejects mismatched `Origin` headers and `Sec-Fetch-Site` values other than `same-origin` / `none`.
-  - Requires `Content-Type: application/json` (`415` otherwise) and a per-process 32-byte random `X-Crawler-Token` (injected into `index.html` with `Cache-Control: no-store` and verified with `crypto.timingSafeEqual`).
-- **Loopback-only by default**: Refuses to start on non-loopback `HOST` bindings (e.g. `0.0.0.0`, `::`, LAN IPs) unless `AUTH_PASSWORD` is configured, in which case HTTP Basic Auth is enforced across all UI and API routes.
-- **Brute-force and overload limits**: After 5 failed Basic Auth attempts a client is locked out for 60 seconds (`429`). At most 3 crawls run at once (`MAX_CONCURRENT_CRAWLS` to change); further requests get `429` until one finishes or its client disconnects. Basic Auth sends the password unencrypted over plain HTTP, so when binding beyond loopback put the server behind a TLS-terminating reverse proxy.
-- **Locked security defaults**: `blockPrivateIPs` and `rejectUnauthorized` are locked to `true` on the server by default; client attempts to pass `false` return `403 Forbidden` unless the server is explicitly started with `--allow-unsafe` or `ALLOW_UNSAFE_OVERRIDES=true`.
-- **Security headers**: Every response includes strict `Content-Security-Policy` (no `'unsafe-inline'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`.
-- **CSV formula-injection protection**: CSV exports prefix cells starting with `=`, `+`, `-`, `@`, `\t`, `\r`, or leading whitespace followed by `=`, `+`, `-`, `@` with `'` before quoting.
-
 ### Other Reliability Fixes (vs. Upstream)
 - **Working `crawler.queueSize`**: Returns the live total of queued and in-flight tasks across all rate limiters instead of `0`.
-- **Private package guard**: `package.json` is marked `"private": true` under the name `node-crawler-workbench` so it cannot be accidentally published over the upstream `crawler` package.
-
-## Quick Start (Web App)
-
-Requires **Node.js >= 22**.
-
-```sh
-npm install
-npm run build
-npm run web
-```
-
-Open **http://127.0.0.1:3000** in your browser.
-
-You can customize the port with `PORT` (the server binds to `127.0.0.1` by default, and refuses non-loopback `HOST` bindings unless `AUTH_PASSWORD` is set):
-
-```sh
-PORT=4000 npm run web
-# Non-loopback binding requires HTTP Basic Auth:
-HOST=0.0.0.0 AUTH_USER=admin AUTH_PASSWORD=your-strong-password npm run web
-```
+- **Private package guard**: `package.json` is marked `"private": true` under the name `node-crawler-fork` so this fork cannot be accidentally published over the upstream `crawler` package.
 
 ---
 
